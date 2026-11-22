@@ -1,0 +1,43 @@
+/* Estilos propios de Actívate (se cargan después de Pico.css) */
+
+h1 {
+    color: #e53935;
+}
+
+nav [aria-current="page"] {
+    font-weight: bold;
+    text-decoration: underline;
+}
+
+footer {
+    margin-top: 2rem;
+    text-align: center;
+    color: var(--pico-muted-color);
+}
+
+/* Rejilla de tarjetas */
+.cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: var(--pico-spacing);
+    margin-bottom: var(--pico-spacing);
+}
+
+.activity-card {
+    margin: 0;
+}
+
+.activity-card h3 {
+    margin-bottom: 0.5rem;
+    font-size: 1.15rem;
+}
+
+.activity-card__category {
+    text-transform: uppercase;
+    font-size: 0.8rem;
+    letter-spacing: 0.05em;
+}
+
+.activity-card--featured {
+    border-top: 4px solid #e53935;
+}
