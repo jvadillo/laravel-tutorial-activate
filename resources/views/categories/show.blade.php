@@ -1,10 +1,10 @@
-<x-layout :title="'Categoría: ' . $slug">
+<x-layout :title="'Categoría: ' . $category->name">
     <p><a href="{{ route('activities.index') }}">← Volver a actividades</a></p>
 
-    <h1>Categoría: {{ $slug }}</h1>
+    <h1>Categoría: {{ $category->name }}</h1>
 
-    @if (empty($activities))
-        <p>No hay resultados para esta búsqueda.</p>
+    @if ($activities->isEmpty())
+        <p>No hay resultados para esta categoría.</p>
     @else
         <div class="cards">
             @foreach ($activities as $activity)
