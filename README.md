@@ -60,7 +60,7 @@ Necesitas:
 - **Node.js** (opcional en este tutorial; no lo usamos porque cargamos el CSS desde un CDN).
 - Un editor (VS Code con la extensión *Laravel* o *PHP Intelephense* va muy bien).
 
-La forma más rápida de instalarlo todo es [**Laravel Herd**](https://herd.laravel.com) (Windows/macOS) o el script oficial de [php.new](https://php.new):
+La forma más rápida de instalarlo todo es [**Laravel Herd**](https://herd.laravel.com) (Windows/macOS), [**Laragon**](https://laragon.org) (Windows) o el script oficial de [php.new](https://php.new):
 
 ```bash
 # macOS
