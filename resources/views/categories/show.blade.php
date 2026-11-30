@@ -3,8 +3,10 @@
 
     <h1>Categoría: {{ $category->name }}</h1>
 
+    <p>Actividades próximas: {{ $activities->count() }}</p>
+
     @if ($activities->isEmpty())
-        <p>No hay resultados para esta categoría.</p>
+        <p>Todavía no hay actividades próximas en esta categoría.</p>
     @else
         <div class="cards">
             @foreach ($activities as $activity)

@@ -7,6 +7,7 @@ use App\Models\Category;
 use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Str;
 
 class DatabaseSeeder extends Seeder
 {
@@ -17,32 +18,59 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        $ana = User::factory()->create([
-            'name' => 'Ana García',
-            'email' => 'ana@example.com',
-        ]);
+        // 1. Crear las categorías
+        $categoryNames = ['Taller', 'Charla', 'Excursión', 'Deporte', 'Hackathon'];
+        $categories = [];
 
-        $categories = collect([
-            ['name' => 'Taller', 'slug' => 'taller'],
-            ['name' => 'Charla', 'slug' => 'charla'],
-            ['name' => 'Excursión', 'slug' => 'excursion'],
-            ['name' => 'Deporte', 'slug' => 'deporte'],
-        ])->mapWithKeys(fn (array $category) => [
-            $category['slug'] => Category::create($category),
-        ]);
-
-        $activities = [
-            ['category_id' => $categories['taller']->id, 'title' => 'Taller de Git y GitHub', 'description' => 'Aprende control de versiones con Git.', 'location' => 'Aula 101', 'starts_at' => '2026-11-20 16:00:00', 'capacity' => 20],
-            ['category_id' => $categories['charla']->id, 'title' => 'Ciberseguridad para developers', 'description' => 'Buenas prácticas para proteger aplicaciones.', 'location' => 'Salón de actos', 'starts_at' => '2026-12-05 11:00:00', 'capacity' => 120],
-            ['category_id' => $categories['excursion']->id, 'title' => 'Museo de la Ciencia', 'description' => 'Visita guiada por las instalaciones.', 'location' => 'Entrada principal', 'starts_at' => '2026-12-12 09:00:00', 'capacity' => 45],
-            ['category_id' => $categories['deporte']->id, 'title' => 'Torneo de fútbol sala', 'description' => 'Competición deportiva entre estudiantes.', 'location' => 'Polideportivo', 'starts_at' => '2026-12-15 17:30:00', 'capacity' => 40],
-            ['category_id' => $categories['taller']->id, 'title' => 'Taller de Docker desde cero', 'description' => 'Primeros pasos con contenedores.', 'location' => 'Laboratorio 2', 'starts_at' => '2027-01-14 16:00:00', 'capacity' => 18],
-        ];
-
-        foreach ($activities as $activity) {
-            $model = new Activity($activity);
-            $model->user_id = $ana->id;
-            $model->save();
+        foreach ($categoryNames as $name) {
+            $category = Category::create([
+                'name' => $name,
+                'slug' => Str::slug($name),
+            ]);
+            $categories[] = $category;
         }
+
+        // 2. Crear usuarios
+        $demo = User::factory()->create([
+            'name' => 'Usuario Demo',
+            'email' => 'demo@activate.test',
+        ]);
+
+        $users = User::factory(10)->create();
+        // Añadir el usuario demo a la lista de usuarios
+        $users->push($demo);
+
+        // 3. Crear actividades futuras
+        $activities = Activity::factory(24)
+            ->recycle($users)
+            ->recycle($categories)
+            ->create();
+
+        // 4. Crear actividades pasadas
+        Activity::factory(6)
+            ->past()
+            ->recycle($users)
+            ->recycle($categories)
+            ->create();
+
+        // 5. Asignar asistentes a cada actividad
+        foreach ($activities as $activity) {
+            // Obtener usuarios que no han creado la actividad
+            $availableUsers = [];
+            foreach ($users as $user) {
+                if ($user->id != $activity->user_id) {
+                    $availableUsers[] = $user->id;
+                }
+            }
+            // Elegir entre 0 y 6 asistentes aleatorios
+            $numberOfAttendees = rand(0, 6);
+            $attendees = collect($availableUsers)
+                ->random(min($numberOfAttendees, count($availableUsers)));
+            // Guardar la relación entre actividad y asistentes
+            $activity->attendees()->attach($attendees);
+        }
+
+        // 6. Categoría sin actividades (para ver el estado vacío)
+        Category::create(['name' => 'Cultura', 'slug' => 'cultura']);
     }
 }

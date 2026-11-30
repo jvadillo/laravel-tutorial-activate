@@ -9,7 +9,12 @@ class HomeController extends Controller
 {
     public function __invoke(): View
     {
-        $activities = Activity::orderBy('starts_at')->take(3)->get();
+        $activities = Activity::with(['category', 'organizer'])
+            ->withCount('attendees')
+            ->where('starts_at', '>=', now())
+            ->orderBy('starts_at')
+            ->take(3)
+            ->get();
 
         return view('home', compact('activities'));
     }

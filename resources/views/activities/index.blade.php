@@ -6,4 +6,6 @@
             <x-activity-card :activity="$activity" />
         @endforeach
     </div>
+
+    {{ $activities->links() }}
 </x-layout>

@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -19,6 +21,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        // En desarrollo, un N+1 lanza una excepción
+        Model::preventLazyLoading(! app()->isProduction());
+        Paginator::defaultView('pagination::bootstrap-4');
     }
 }
