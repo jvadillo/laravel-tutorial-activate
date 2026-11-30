@@ -94,6 +94,10 @@ El asistente te hará algunas preguntas. Elige:
 
 > Alternativa sin el instalador: `composer create-project laravel/laravel activate`
 
+Ahora arranca la aplicación. Cómo hacerlo depende de cómo hayas instalado PHP:
+
+**Con php.new o Herd: el servidor de desarrollo de Laravel**
+
 Entra en la carpeta y arranca el servidor de desarrollo:
 
 ```bash
@@ -102,6 +106,16 @@ php artisan serve
 ```
 
 Abre <http://localhost:8000> y verás la página de bienvenida de Laravel. 🎉
+
+**Con Laragon: no hace falta `php artisan serve`**
+
+Laragon trae su propio servidor web (Apache o Nginx), que sirve todos los proyectos que haya dentro de `C:\laragon\www`:
+
+1. Abre Laragon y pulsa **Start All**.
+2. Pulsa **Terminal**: se abre una consola que ya está en `C:\laragon\www` y tiene PHP y Composer disponibles. Crea el proyecto ahí con el comando de arriba (`laravel new activate` o `composer create-project laravel/laravel activate`).
+3. Laragon crea automáticamente un dominio para cada carpeta de `www`. Abre <http://activate.test> y verás la página de bienvenida de Laravel. 🎉 Si no carga, pulsa **Reload** en Laragon para que detecte el proyecto nuevo.
+
+> Comprueba en *Menú → PHP → Version* que Laragon usa PHP 8.3 o superior. A lo largo del tutorial verás direcciones como `http://localhost:8000/activities`: con Laragon, cámbialas por `http://activate.test/activities`.
 
 ### 1.3. Configurar el archivo `.env`
 
@@ -117,11 +131,12 @@ APP_FAKER_LOCALE=es_ES
 DB_CONNECTION=sqlite
 ```
 
+- `APP_URL` es la dirección de tu aplicación. Con Laragon, pon `APP_URL=http://activate.test`.
 - `APP_NAME` aparecerá en el título y el menú (lo leemos con `config('app.name')`).
 - `APP_LOCALE=es` hace que las fechas salgan en castellano ("sábado 5 de diciembre").
 - `APP_FAKER_LOCALE=es_ES` hará que los datos falsos de la sesión 5 tengan nombres españoles.
 
-> Si cambias el `.env` con el servidor arrancado y no ves el cambio, para el servidor (`Ctrl+C`) y vuelve a lanzarlo.
+> Si cambias el `.env` con el servidor arrancado y no ves el cambio, para el servidor (`Ctrl+C`) y vuelve a lanzarlo. Con Laragon no hay que reiniciar nada: basta con recargar la página.
 
 ---
 
