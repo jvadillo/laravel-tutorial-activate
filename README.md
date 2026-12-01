@@ -4,7 +4,7 @@
 
 Este README es un **tutorial guiado** para que alguien que **nunca ha usado Laravel** construya la aplicación desde cero y llegue al mismo resultado que el último tag del repositorio (`sesion-05`).
 
-> Tecnologías: **Laravel 13**, **PHP 8.3+**, **SQLite**, **Blade** y **Pico.css**.
+> Tecnologías: **Laravel 13**, **PHP 8.3+**, **MySQL**, **Blade** y **Pico.css**.
 
 ---
 
@@ -54,8 +54,9 @@ git checkout main             # volver a la última versión
 
 Necesitas:
 
-- **PHP 8.3 o superior** con las extensiones habituales (`pdo_sqlite`, `mbstring`, `openssl`, `xml`, `curl`…).
+- **PHP 8.3 o superior** con las extensiones habituales (`pdo_mysql`, `pdo_sqlite`, `mbstring`, `openssl`, `xml`, `curl`…). `pdo_sqlite` solo la usan los tests (ver [4.9](#49-que-los-tests-no-rompan)).
 - **Composer**: el gestor de paquetes de PHP.
+- **MySQL** (o MariaDB, que es compatible): el servidor de base de datos.
 - **El instalador de Laravel** (opcional, pero cómodo).
 - **Node.js** (opcional en este tutorial; no lo usamos porque cargamos el CSS desde un CDN).
 - Un editor (VS Code con la extensión *Laravel* o *PHP Intelephense* va muy bien).
@@ -79,6 +80,27 @@ composer -V
 laravel --version
 ```
 
+#### Instalar MySQL
+
+Depende de cómo hayas instalado PHP:
+
+- **Laragon**: MySQL **ya viene incluido**. Al pulsar **Start All** se arrancan el servidor web y MySQL. El usuario es `root` y **no tiene contraseña**. Para ver y editar la base de datos con una interfaz gráfica tienes dos opciones:
+  - **HeidiSQL**: viene con Laragon. Pulsa el botón **Database** de la ventana principal y se abrirá ya conectado a MySQL.
+  - **phpMyAdmin**: añádelo desde *Menú → Tools → Quick add → phpMyAdmin* y ábrelo en <http://localhost/phpmyadmin> (usuario `root`, contraseña vacía).
+- **Herd**: MySQL solo viene en Herd Pro (de pago). Con la versión gratuita, instala [**DBngin**](https://dbngin.com) (gratis), crea un servicio MySQL y pulsa *Start*. Usuario `root`, sin contraseña.
+- **php.new / Linux / macOS**: instala el servidor por tu cuenta:
+
+  ```bash
+  # Ubuntu / Debian
+  sudo apt install mysql-server
+  # macOS (con Homebrew)
+  brew install mysql && brew services start mysql
+  ```
+
+  En Ubuntu, `root` solo puede entrar con `sudo mysql`, así que conviene crear un usuario propio para la aplicación (ver [1.4](#14-crear-la-base-de-datos)).
+
+Si no usas Laragon, puedes gestionar la base de datos con [**HeidiSQL**](https://www.heidisql.com) (Windows), [**DBeaver**](https://dbeaver.io) (todos los sistemas) o la extensión *Database Client* de VS Code.
+
 ### 1.2. Crear el proyecto
 
 ```bash
@@ -89,10 +111,11 @@ El asistente te hará algunas preguntas. Elige:
 
 - *Starter kit*: **None** (queremos aprender desde cero).
 - *Testing framework*: **PHPUnit**.
-- *Database*: **SQLite**.
+- *Database*: **MySQL**.
+- Si te pregunta si quieres ejecutar las migraciones por defecto (*run the default database migrations*): contesta **no**. Primero revisaremos el `.env` y las ejecutaremos en la sesión 4.
 - Si te pregunta por ejecutar `npm install`: puedes decir que sí o que no, no lo necesitamos.
 
-> Alternativa sin el instalador: `composer create-project laravel/laravel activate`
+> Alternativa sin el instalador: `composer create-project laravel/laravel activate`. Este comando deja configurado SQLite por defecto, pero lo cambiaremos a MySQL en el `.env` (paso 1.3).
 
 Ahora arranca la aplicación. Cómo hacerlo depende de cómo hayas instalado PHP:
 
@@ -111,7 +134,7 @@ Abre <http://localhost:8000> y verás la página de bienvenida de Laravel. 🎉
 
 Laragon trae su propio servidor web (Apache o Nginx), que sirve todos los proyectos que haya dentro de `C:\laragon\www`:
 
-1. Abre Laragon y pulsa **Start All**.
+1. Abre Laragon y pulsa **Start All** (arranca el servidor web y MySQL).
 2. Pulsa **Terminal**: se abre una consola que ya está en `C:\laragon\www` y tiene PHP y Composer disponibles. Crea el proyecto ahí con el comando de arriba (`laravel new activate` o `composer create-project laravel/laravel activate`).
 3. Laragon crea automáticamente un dominio para cada carpeta de `www`. Abre <http://activate.test> y verás la página de bienvenida de Laravel. 🎉 Si no carga, pulsa **Reload** en Laragon para que detecte el proyecto nuevo.
 
@@ -128,15 +151,49 @@ APP_URL=http://localhost:8000
 APP_LOCALE=es
 APP_FAKER_LOCALE=es_ES
 
-DB_CONNECTION=sqlite
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=activate
+DB_USERNAME=root
+DB_PASSWORD=
 ```
 
 - `APP_URL` es la dirección de tu aplicación. Con Laragon, pon `APP_URL=http://activate.test`.
+- Las líneas `DB_*` indican a qué servidor MySQL conectarse, qué base de datos usar y con qué usuario. Si creaste el proyecto con `composer create-project`, estas líneas vienen comentadas con `#`: quítale el `#` a cada una. Con Laragon, Herd + DBngin o Homebrew sirven tal cual (`root` sin contraseña); si creaste un usuario propio, pon aquí su nombre y contraseña.
 - `APP_NAME` aparecerá en el título y el menú (lo leemos con `config('app.name')`).
 - `APP_LOCALE=es` hace que las fechas salgan en castellano ("sábado 5 de diciembre").
 - `APP_FAKER_LOCALE=es_ES` hará que los datos falsos de la sesión 5 tengan nombres españoles.
 
 > Si cambias el `.env` con el servidor arrancado y no ves el cambio, para el servidor (`Ctrl+C`) y vuelve a lanzarlo. Con Laragon no hay que reiniciar nada: basta con recargar la página.
+
+### 1.4. Crear la base de datos
+
+La base de datos `activate` tiene que existir en MySQL. Tienes tres formas de crearla:
+
+- **Desde Laravel** (la más sencilla): en la sesión 4, al ejecutar `php artisan migrate` por primera vez, Laravel detecta que no existe y te pregunta si quieres crearla. Responde `yes`.
+- **Con HeidiSQL o phpMyAdmin**: clic derecho sobre la conexión → *Crear nuevo → Base de datos* (HeidiSQL), o pestaña *Bases de datos* (phpMyAdmin). Llámala `activate` y elige el cotejamiento `utf8mb4_unicode_ci`.
+- **Con SQL**, desde la consola de MySQL (`mysql -u root`, o `sudo mysql` en Ubuntu):
+
+  ```sql
+  CREATE DATABASE activate CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+  -- Opcional: un usuario propio para la aplicación (necesario en Ubuntu)
+  CREATE USER 'activate'@'localhost' IDENTIFIED BY 'secret';
+  GRANT ALL PRIVILEGES ON activate.* TO 'activate'@'localhost';
+  ```
+
+  Si creas el usuario, pon `DB_USERNAME=activate` y `DB_PASSWORD=secret` en el `.env`.
+
+Si ya la has creado con HeidiSQL, phpMyAdmin o SQL, comprueba que Laravel se conecta:
+
+```bash
+php artisan db:show
+```
+
+Si ves los datos de la conexión (MySQL, base de datos `activate`…), todo está listo. Si da error, mira la tabla de [problemas frecuentes](#7-problemas-frecuentes).
+
+> ¿Te había creado `composer create-project` un archivo `database/database.sqlite`? Ya no lo necesitas; puedes borrarlo.
 
 ---
 
@@ -647,7 +704,7 @@ Compara con el repo: `git diff sesion-03 -- resources routes app`.
 
 ## 4. Sesión 4 → tag `sesion-04`: base de datos, migraciones y Eloquent
 
-**Objetivo:** eliminar los arrays repetidos y guardar categorías y actividades en una **base de datos SQLite**.
+**Objetivo:** eliminar los arrays repetidos y guardar categorías y actividades en una **base de datos MySQL**.
 
 ### 4.1. ¿Qué son las migraciones?
 
@@ -662,7 +719,7 @@ Laravel ya trae migraciones para `users`, `cache` y `jobs`. Ejecútalas:
 php artisan migrate
 ```
 
-(Con SQLite, la BD es el archivo `database/database.sqlite`. Si no existe, Laravel te ofrecerá crearlo.)
+Las tablas se crean en la base de datos que pusiste en `DB_DATABASE` (`activate`). Si aún no existe, Laravel te preguntará si quieres crearla: responde `yes`. Abre HeidiSQL o phpMyAdmin y verás las tablas nuevas, entre ellas `migrations`, donde Laravel apunta qué migraciones ya ha ejecutado.
 
 ### 4.2. Crear modelos y migraciones
 
@@ -829,6 +886,8 @@ Ejecuta:
 ```bash
 php artisan migrate:fresh --seed
 ```
+
+Abre la tabla `activities` en HeidiSQL o phpMyAdmin (pulsa *Actualizar* si ya la tenías abierta) y verás las 5 actividades.
 
 ### 4.5. Explorar los datos con Tinker
 
@@ -1022,6 +1081,8 @@ class ExampleTest extends TestCase
 ```bash
 php artisan test
 ```
+
+> **¿Los tests borran mi base de datos MySQL?** No. `RefreshDatabase` vacía la BD en cada test, por eso el archivo `phpunit.xml` hace que los tests usen otra base de datos: una **SQLite en memoria** (`DB_CONNECTION=sqlite` y `DB_DATABASE=:memory:`). Es muy rápida, desaparece al terminar y tus datos de MySQL quedan intactos. Por eso PHP necesita también la extensión `pdo_sqlite`.
 
 ### ✅ Comprueba la sesión 4
 
@@ -1608,6 +1669,8 @@ php artisan make:factory NombreFactory --model=Nombre
 php artisan make:seeder NombreSeeder
 
 # Base de datos
+php artisan db:show                     # conexión, versión de MySQL y tablas
+php artisan db                          # abre la consola de MySQL con los datos del .env
 php artisan migrate
 php artisan migrate:status
 php artisan migrate:rollback
@@ -1633,11 +1696,16 @@ php artisan test
 | `Undefined variable $activities` en la vista | No la pasaste desde el controlador (`compact(...)` o array de `view()`). |
 | `Cannot access offset of type string on ...` / `Attempt to read property on array` | Mezclas sintaxis de array (`$a['title']`) y de objeto (`$a->title`). Desde la sesión 4 se usa `->`. |
 | `Add [campo] to fillable property...` (`MassAssignmentException`) | Intentas `create()` con un campo que no está en `#[Fillable]`. |
-| `NOT NULL constraint failed: activities.user_id` | Creas una actividad sin organizador. Asigna `user_id` a mano (ver seeder de la sesión 4). |
+| `Field 'user_id' doesn't have a default value` (en los tests: `NOT NULL constraint failed: activities.user_id`) | Creas una actividad sin organizador. Asigna `user_id` a mano (ver seeder de la sesión 4). |
 | `LazyLoadingViolationException` | Accedes a una relación que no cargaste con `with()`/`load()`. Añádela. |
 | `Call to undefined method ...::factory()` | Falta `use HasFactory;` en el modelo. |
 | Las fechas salen en inglés | Pon `APP_LOCALE=es` en `.env` y reinicia el servidor. |
-| `no such table: ...` | No has ejecutado las migraciones: `php artisan migrate`. |
+| `Base table or view not found: 1146 Table 'activate.xxx' doesn't exist` | No has ejecutado las migraciones: `php artisan migrate`. |
+| `SQLSTATE[HY000] [2002] Connection refused` / `No se puede establecer una conexión...` | MySQL no está arrancado. En Laragon pulsa **Start All**; con DBngin, *Start*; en Linux, `sudo systemctl start mysql`. Revisa también `DB_HOST` y `DB_PORT`. |
+| `SQLSTATE[HY000] [1049] Unknown database 'activate'` | La base de datos no existe. Créala (ver [1.4](#14-crear-la-base-de-datos)) o ejecuta `php artisan migrate` y responde `yes`. |
+| `SQLSTATE[HY000] [1045] Access denied for user ...` | Usuario o contraseña incorrectos en `DB_USERNAME` / `DB_PASSWORD`. |
+| `could not find driver` | Falta la extensión `pdo_mysql` (o `pdo_sqlite` al pasar los tests). Actívala en el `php.ini`. |
+| Las tablas no cambian en HeidiSQL/phpMyAdmin | Pulsa *Actualizar* (F5): no se refrescan solas. |
 | Un cambio en `.env` o en rutas no se aplica | `php artisan optimize:clear` y reinicia `php artisan serve`. |
 
 ---
