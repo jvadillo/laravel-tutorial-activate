@@ -2,7 +2,7 @@
 
 **Actívate** es una aplicación web para consultar las actividades de un centro educativo (talleres, charlas, excursiones, deporte…), ver quién las organiza y quién se ha apuntado.
 
-Este README es un **tutorial guiado** para que alguien que **nunca ha usado Laravel** construya la aplicación desde cero y llegue al mismo resultado que el último tag del repositorio (`sesion-05`).
+Este README es un **tutorial guiado** para que alguien que **nunca ha usado Laravel** construya la aplicación desde cero y llegue al mismo resultado que el último tag del repositorio (`sesion-06`).
 
 > Tecnologías: **Laravel 13**, **PHP 8.3+**, **MySQL**, **Blade** y **Pico.css**.
 
@@ -16,9 +16,10 @@ Este README es un **tutorial guiado** para que alguien que **nunca ha usado Lara
 3. [Sesión 1-3 → tag `sesion-03`: rutas, controladores y vistas Blade](#3-sesiones-1-3--tag-sesion-03-rutas-controladores-y-vistas-blade)
 4. [Sesión 4 → tag `sesion-04`: base de datos, migraciones y Eloquent](#4-sesión-4--tag-sesion-04-base-de-datos-migraciones-y-eloquent)
 5. [Sesión 5 → tag `sesion-05`: relaciones, factories y seeders](#5-sesión-5--tag-sesion-05-relaciones-factories-y-seeders)
-6. [Chuleta de comandos](#6-chuleta-de-comandos)
-7. [Problemas frecuentes](#7-problemas-frecuentes)
-8. [Glosario](#8-glosario)
+6. [Sesión 6 → tag `sesion-06`: formularios y validación](#6-sesión-6--tag-sesion-06-formularios-y-validación)
+7. [Chuleta de comandos](#7-chuleta-de-comandos)
+8. [Problemas frecuentes](#8-problemas-frecuentes)
+9. [Glosario](#9-glosario)
 
 ---
 
@@ -31,6 +32,7 @@ Cada **tag** de Git es una "foto" del proyecto al final de una sesión:
 | `sesion-03` | Web navegable con rutas, controladores, layout, componentes Blade. Los datos están **escritos a mano** en arrays PHP. |
 | `sesion-04` | Los datos pasan a una **base de datos** (migraciones + modelos Eloquent + seeder). |
 | `sesion-05` | **Relaciones** entre modelos (categoría, organizador, asistentes), **factories**, datos falsos masivos, paginación y página de perfil de usuario. |
+| `sesion-06` | **Formularios** para publicar actividades y para contactar: **CSRF**, **validación** con mensajes en castellano, `old()`, `@error`, **mensajes flash**, un componente de formulario y tests de formularios. |
 
 Para ver el código de cualquier sesión:
 
@@ -191,7 +193,7 @@ Si ya la has creado con HeidiSQL, phpMyAdmin o SQL, comprueba que Laravel se con
 php artisan db:show
 ```
 
-Si ves los datos de la conexión (MySQL, base de datos `activate`…), todo está listo. Si da error, mira la tabla de [problemas frecuentes](#7-problemas-frecuentes).
+Si ves los datos de la conexión (MySQL, base de datos `activate`…), todo está listo. Si da error, mira la tabla de [problemas frecuentes](#8-problemas-frecuentes).
 
 > ¿Te había creado `composer create-project` un archivo `database/database.sqlite`? Ya no lo necesitas; puedes borrarlo.
 
@@ -1655,7 +1657,591 @@ Compara con el resultado final: `git diff sesion-04 sesion-05`.
 
 ---
 
-## 6. Chuleta de comandos
+## 6. Sesión 6 → tag `sesion-06`: formularios y validación
+
+**Objetivo:** que los usuarios puedan **enviar datos** a la aplicación:
+
+- Un formulario para **publicar una actividad** (`/activities/create`).
+- Un formulario de **contacto** (`/contact`) que guarda los mensajes en una tabla nueva.
+
+Por el camino veremos la protección **CSRF**, la **validación** en el servidor, cómo **conservar lo escrito** cuando hay errores, los **mensajes flash**, los mensajes de error **en castellano** y cómo **probar formularios** con tests.
+
+### 6.1. Cómo funciona un formulario en Laravel
+
+Cada formulario necesita **dos rutas**: una `GET` que muestra el formulario y una `POST` que recibe los datos.
+
+```
+GET  /activities/create ──► create() ──► vista con el <form>
+
+POST /activities ──► store() ──► validar ──✗──► vuelve al formulario con los errores y lo escrito
+                                    │
+                                    ✓
+                                    └──► guardar en la BD ──► redirect a /activities/{id} + mensaje "Actividad publicada."
+```
+
+Después de guardar **siempre redirigimos** en lugar de devolver una vista. Es el patrón **POST/Redirect/GET**: si el usuario pulsa F5 en la página final, el navegador repite el `GET` (inofensivo) y no el `POST`, así que la actividad no se crea dos veces.
+
+Los nombres `create` (mostrar el formulario) y `store` (guardar) son los que usa Laravel por convención, igual que `index` y `show`.
+
+### 6.2. Las rutas
+
+En `routes/web.php`, añade las rutas del formulario de actividades **antes** de la de `show`:
+
+```php
+// create va ANTES que /{activity}: si no, "create" se interpretaría como un id → 404
+Route::get('/activities/create', [ActivityController::class, 'create'])
+    ->name('activities.create');
+
+Route::post('/activities', [ActivityController::class, 'store'])
+    ->name('activities.store');
+
+Route::get('/activities/{activity}', [ActivityController::class, 'show'])
+    ->name('activities.show');
+```
+
+Laravel prueba las rutas **en orden** y se queda con la primera que encaja. `/activities/{activity}` encaja con cualquier cosa, incluido `/activities/create`: si estuviera primero, el Route Model Binding buscaría una actividad con id `create`, no la encontraría y daría un 404.
+
+Fíjate en que `activities.index` (`GET /activities`) y `activities.store` (`POST /activities`) comparten URL: lo que las distingue es el **método HTTP**.
+
+### 6.3. El formulario de actividades
+
+Añade el método `create()` a `ActivityController`. Solo tiene que pasar las categorías a la vista para rellenar el `<select>`:
+
+```php
+use App\Models\Category;
+
+public function create(): View
+{
+    return view('activities.create', [
+        'categories' => Category::orderBy('name')->get(),
+    ]);
+}
+```
+
+Crea `resources/views/activities/create.blade.php`:
+
+```blade
+<x-layout title="Nueva actividad">
+    <h1>Nueva actividad</h1>
+
+    {{-- novalidate: desactivamos la validación HTML5 para comprobar la del servidor --}}
+    <form method="POST" action="{{ route('activities.store') }}" novalidate>
+        @csrf
+
+        <label for="title">Título</label>
+        <input id="title" name="title" value="{{ old('title') }}"
+            @error('title') aria-invalid="true" @enderror>
+        @error('title')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+
+        <label for="description">Descripción</label>
+        <textarea id="description" name="description" rows="4"
+            @error('description') aria-invalid="true" @enderror>{{ old('description') }}</textarea>
+        @error('description')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+
+        <label for="location">Lugar</label>
+        <input id="location" name="location" value="{{ old('location') }}"
+            @error('location') aria-invalid="true" @enderror>
+        @error('location')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+
+        <div class="grid">
+            <div>
+                <label for="starts_at">Fecha</label>
+                <input type="datetime-local" id="starts_at" name="starts_at" value="{{ old('starts_at') }}"
+                    @error('starts_at') aria-invalid="true" @enderror>
+                @error('starts_at')
+                    <small class="field-error">{{ $message }}</small>
+                @enderror
+            </div>
+
+            <div>
+                <label for="capacity">Plazas</label>
+                <input type="number" id="capacity" name="capacity" min="1" max="500" value="{{ old('capacity') }}"
+                    @error('capacity') aria-invalid="true" @enderror>
+                @error('capacity')
+                    <small class="field-error">{{ $message }}</small>
+                @enderror
+            </div>
+        </div>
+
+        <label for="category_id">Categoría</label>
+        <select id="category_id" name="category_id"
+            @error('category_id') aria-invalid="true" @enderror>
+            <option value="">Elige una categoría…</option>
+            @foreach ($categories as $category)
+                {{-- == y no ===: old() devuelve "3" y el id es 3 --}}
+                <option value="{{ $category->id }}" @selected(old('category_id') == $category->id)>
+                    {{ $category->name }}
+                </option>
+            @endforeach
+        </select>
+        @error('category_id')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+
+        <button>Publicar</button>
+    </form>
+</x-layout>
+```
+
+Las piezas nuevas:
+
+- **`@csrf`** añade un campo oculto `_token`. Laravel rechaza cualquier `POST` que no lo lleve (error **419 Page Expired**). Así otra web no puede enviar formularios a tu aplicación en nombre de tus usuarios: es la protección contra ataques **CSRF** (*Cross-Site Request Forgery*).
+- El atributo **`name`** de cada campo es la clave con la que llega el dato al servidor (`title`, `category_id`…). Usamos los mismos nombres que las columnas de la tabla.
+- **`old('title')`** devuelve lo que el usuario había escrito si la validación falló. Sin él, el formulario aparecería vacío cada vez que hay un error.
+- **`@error('title') ... @enderror`** solo pinta su contenido si ese campo tiene un error. Dentro, `$message` es el texto del error.
+- `aria-invalid="true"` hace que Pico.css marque el campo en rojo (y avisa a los lectores de pantalla).
+- `@selected(...)` escribe `selected` en la opción elegida.
+- **`novalidate`** desactiva la validación del navegador (por ejemplo, los `min` y `max` del campo numérico). La dejamos desactivada para poder **probar la validación del servidor**, que es la que de verdad protege la aplicación: la del navegador se salta fácilmente.
+
+Añade a `public/css/app.css` el estilo de los errores:
+
+```css
+/* Errores de validación bajo cada campo */
+.field-error {
+    display: block;
+    margin-top: -0.5rem;
+    margin-bottom: var(--pico-spacing);
+    color: var(--pico-del-color);
+}
+```
+
+### 6.4. Validar y guardar
+
+Añade el método `store()` a `ActivityController` (y los `use` de `User` y `RedirectResponse`):
+
+```php
+use App\Models\User;
+use Illuminate\Http\RedirectResponse;
+
+public function store(Request $request): RedirectResponse
+{
+    $validated = $request->validate([
+        'title' => ['required', 'string', 'min:5', 'max:120'],
+        'description' => ['required', 'string', 'min:20'],
+        'location' => ['required', 'string', 'max:120'],
+        'starts_at' => ['required', 'date', 'after:now'],
+        'capacity' => ['required', 'integer', 'min:1', 'max:500'],
+        'category_id' => ['required', 'integer', 'exists:categories,id'],
+    ], [
+        'starts_at.after' => 'La actividad tiene que programarse en el futuro.',
+    ], [
+        'title' => 'título',
+        'description' => 'descripción',
+        'location' => 'lugar',
+        'starts_at' => 'fecha de inicio',
+        'capacity' => 'plazas',
+        'category_id' => 'categoría',
+    ]);
+
+    // ⚠️ Provisional: hasta la sesión 8 (autenticación) organiza el usuario demo
+    $organizer = User::where('email', 'demo@activate.test')->firstOrFail();
+
+    // Guardamos $validated, nunca $request->all(): lo que no está en las reglas no llega a la BD
+    $activity = $organizer->organizedActivities()->create($validated);
+
+    // Patrón POST/Redirect/GET + mensaje flash
+    return redirect()->route('activities.show', $activity)
+        ->with('success', 'Actividad publicada.');
+}
+```
+
+**`$request->validate()`** recibe tres arrays:
+
+1. Las **reglas** de cada campo.
+2. **Mensajes personalizados** (opcional), con el formato `campo.regla`.
+3. **Nombres de los campos** para los mensajes (opcional): así el error dice "El campo *título* es obligatorio" y no "El campo *title*…".
+
+Si **alguna regla falla**, `validate()` no sigue: redirige automáticamente al formulario con los errores (que llegan a la vista en `$errors` y en `@error`) y con lo escrito (que recupera `old()`). Si **todo es correcto**, devuelve un array solo con los campos validados.
+
+Las reglas que usamos:
+
+| Regla | Qué comprueba |
+|-------|---------------|
+| `required` | Que el campo venga y no esté vacío. |
+| `string`, `integer`, `date` | El tipo de dato. |
+| `min:5`, `max:120` | En textos, la longitud; en números, el valor. |
+| `after:now` | Que la fecha sea posterior al momento actual. |
+| `exists:categories,id` | Que exista una fila en `categories` con ese `id`. Evita que alguien envíe una categoría inventada. |
+
+Dos detalles de seguridad:
+
+- Guardamos **`$validated`** y no `$request->all()`. Si alguien manipula el formulario y añade un campo `user_id`, no está en las reglas, así que no llega a `create()`.
+- `user_id` tampoco está en el `#[Fillable]` del modelo `Activity` (sesión 4). Lo rellena la relación: `$organizer->organizedActivities()->create(...)` crea la actividad con `user_id` igual al id de `$organizer`.
+
+De momento todavía no hay usuarios con sesión iniciada, así que **todas las actividades las organiza el usuario demo** que crea el seeder de la sesión 5. `firstOrFail()` da un 404 si no existe (por ejemplo, si no has ejecutado el seeder). En la sesión de autenticación lo cambiaremos por el usuario conectado.
+
+### 6.5. Mensajes flash
+
+`->with('success', 'Actividad publicada.')` guarda un mensaje en la **sesión** que solo dura **una petición**: la siguiente página lo puede leer y después desaparece. Por eso se llama mensaje *flash*.
+
+Crea `resources/views/partials/flash.blade.php`:
+
+```blade
+@if (session('success'))
+    <div class="flash flash--success" role="status">{{ session('success') }}</div>
+@endif
+```
+
+Inclúyelo en el layout (`components/layout.blade.php`), justo encima del contenido, para que funcione en todas las páginas:
+
+```blade
+<main class="container">
+    @include('partials.flash')
+
+    {{ $slot }}
+</main>
+```
+
+Y dale estilo en `public/css/app.css`:
+
+```css
+/* Mensajes flash (partials/flash.blade.php) */
+.flash {
+    padding: var(--pico-spacing);
+    margin-bottom: var(--pico-spacing);
+    border-radius: var(--pico-border-radius);
+}
+
+.flash--success {
+    background: #e8f5e9;
+    border-left: 4px solid #2e7d32;
+    color: #1b5e20;
+}
+```
+
+### 6.6. Mensajes de validación en castellano
+
+Laravel trae los mensajes de error en inglés ("The title field is required."). El paquete [Laravel Lang](https://laravel-lang.com) tiene las traducciones a muchos idiomas. Instálalo y añade el castellano:
+
+```bash
+composer require laravel-lang/common --dev
+php artisan lang:add es
+```
+
+Se crea la carpeta `lang/` con `lang/es.json` y `lang/es/validation.php`, `auth.php`, `pagination.php`… Como en el `.env` tenemos `APP_LOCALE=es` (paso 1.3), Laravel los usará automáticamente: "El campo título es obligatorio."
+
+Si un mensaje no te gusta, puedes cambiarlo directamente en `lang/es/validation.php`, o solo para un formulario con el segundo array de `validate()`, como hicimos con `starts_at.after`.
+
+### 6.7. El formulario de contacto
+
+El formulario de contacto guarda los mensajes en una tabla nueva, así que necesitamos modelo, migración y controlador:
+
+```bash
+php artisan make:model ContactMessage -m
+php artisan make:controller ContactController
+```
+
+**La migración** (`database/migrations/xxxx_create_contact_messages_table.php`):
+
+```php
+public function up(): void
+{
+    Schema::create('contact_messages', function (Blueprint $table) {
+        $table->id();
+        $table->string('name', 100);
+        $table->string('email');
+        $table->string('subject', 20);
+        $table->text('message');
+        $table->timestamps();
+    });
+}
+```
+
+```bash
+php artisan migrate
+```
+
+**El modelo** (`app/Models/ContactMessage.php`). Los asuntos posibles están en una constante: la usaremos para pintar el `<select>` y para validar.
+
+```php
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Model;
+
+#[Fillable(['name', 'email', 'subject', 'message'])]
+class ContactMessage extends Model
+{
+    /**
+     * Valores permitidos para el asunto, con su etiqueta para el <select>.
+     *
+     * @var array<string, string>
+     */
+    public const SUBJECTS = [
+        'duda' => 'Duda',
+        'propuesta' => 'Propuesta',
+        'incidencia' => 'Incidencia',
+    ];
+}
+```
+
+**El controlador** (`app/Http/Controllers/ContactController.php`):
+
+```php
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\ContactMessage;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
+use Illuminate\Validation\Rule;
+use Illuminate\View\View;
+
+class ContactController extends Controller
+{
+    public function create(): View
+    {
+        return view('contact.create', [
+            'subjects' => ContactMessage::SUBJECTS,
+        ]);
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:100'],
+            'email' => ['required', 'email'],
+            'subject' => ['required', Rule::in(array_keys(ContactMessage::SUBJECTS))],
+            'message' => ['required', 'string', 'min:20', 'max:2000'],
+            'privacy' => ['accepted'],
+        ], [
+            'privacy.accepted' => 'Debes aceptar la política de privacidad.',
+        ], [
+            'name' => 'nombre',
+            'email' => 'correo electrónico',
+            'subject' => 'asunto',
+            'message' => 'mensaje',
+            'privacy' => 'política de privacidad',
+        ]);
+
+        // privacy se valida pero no se guarda: no es una columna de la tabla
+        ContactMessage::create(Arr::except($validated, 'privacy'));
+
+        return redirect()->route('contact.create')
+            ->with('success', 'Gracias por tu mensaje. Te responderemos pronto.');
+    }
+}
+```
+
+- `email` comprueba que el texto tenga formato de correo.
+- `Rule::in([...])` solo acepta los valores de la lista (`duda`, `propuesta`, `incidencia`). Un `<select>` se puede manipular desde el navegador, así que hay que validarlo igualmente.
+- `accepted` exige que la casilla esté marcada (valor `1`, `on`, `yes` o `true`). Una casilla sin marcar **no se envía**, por eso `required` no serviría.
+- `Arr::except($validated, 'privacy')` quita `privacy` antes de guardar, porque no es una columna de la tabla.
+
+**Las rutas**, en `routes/web.php`:
+
+```php
+use App\Http\Controllers\ContactController;
+
+Route::get('/contact', [ContactController::class, 'create'])
+    ->name('contact.create');
+
+Route::post('/contact', [ContactController::class, 'store'])
+    ->name('contact.store');
+```
+
+**Un componente para no repetir.** En el formulario de actividades, cada campo repetía lo mismo: `<label>`, `<input>` con `old()`, `aria-invalid` y el bloque `@error`. Lo convertimos en un componente. Crea `resources/views/components/form/input.blade.php`:
+
+```blade
+@props(['name', 'label', 'type' => 'text'])
+
+<label for="{{ $name }}">{{ $label }}</label>
+<input type="{{ $type }}" id="{{ $name }}" name="{{ $name }}" value="{{ old($name) }}"
+    @error($name) aria-invalid="true" @enderror
+    {{ $attributes }}>
+@error($name)
+    <small class="field-error">{{ $message }}</small>
+@enderror
+```
+
+- Al estar en la subcarpeta `components/form/`, se usa como `<x-form.input>`.
+- `{{ $attributes }}` añade al `<input>` cualquier otro atributo que le pasemos (`maxlength`, `placeholder`…).
+
+**La vista** (`resources/views/contact/create.blade.php`):
+
+```blade
+<x-layout title="Contacto">
+    <h1>Contacto</h1>
+    <p>¿Tienes una duda, una propuesta de actividad o quieres avisarnos de una incidencia? Escríbenos.</p>
+
+    <form method="POST" action="{{ route('contact.store') }}" novalidate>
+        @csrf
+
+        <x-form.input name="name" label="Nombre" maxlength="100" />
+
+        <x-form.input name="email" label="Correo electrónico" type="email" />
+
+        <label for="subject">Asunto</label>
+        <select id="subject" name="subject" @error('subject') aria-invalid="true" @enderror>
+            <option value="">Elige un asunto…</option>
+            @foreach ($subjects as $value => $label)
+                <option value="{{ $value }}" @selected(old('subject') === $value)>{{ $label }}</option>
+            @endforeach
+        </select>
+        @error('subject')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+
+        <label for="message">Mensaje</label>
+        <textarea id="message" name="message" rows="6"
+            @error('message') aria-invalid="true" @enderror>{{ old('message') }}</textarea>
+        @error('message')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+
+        <label>
+            <input type="checkbox" name="privacy" value="1" @checked(old('privacy'))
+                @error('privacy') aria-invalid="true" @enderror>
+            He leído y acepto la política de privacidad
+        </label>
+        @error('privacy')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+
+        <button>Enviar</button>
+    </form>
+</x-layout>
+```
+
+Compara los dos campos de texto, que ocupan una línea cada uno, con los del formulario de actividades. El componente solo sirve para `<input>`: el `<select>`, el `<textarea>` y la casilla siguen escritos a mano.
+
+Aquí `@selected` usa `===` porque los valores son textos (`"propuesta"`), no números.
+
+### 6.8. El menú
+
+Añade a `partials/nav.blade.php` los enlaces a los dos formularios:
+
+```blade
+<li>
+    <a href="{{ route('activities.index') }}"
+        @if (request()->routeIs('activities.index', 'activities.show')) aria-current="page" @endif>Actividades</a>
+</li>
+<li>
+    <a href="{{ route('activities.create') }}"
+        @if (request()->routeIs('activities.create')) aria-current="page" @endif>Nueva actividad</a>
+</li>
+<li>
+    <a href="{{ route('about') }}"
+        @if (request()->routeIs('about')) aria-current="page" @endif>Sobre nosotros</a>
+</li>
+<li>
+    <a href="{{ route('contact.create') }}"
+        @if (request()->routeIs('contact.*')) aria-current="page" @endif>Contacto</a>
+</li>
+```
+
+Antes, "Actividades" se marcaba con `activities.*`. Ahora eso incluiría también `activities.create` y se iluminarían dos enlaces a la vez, así que indicamos las rutas exactas.
+
+### 6.9. Probar los formularios con tests
+
+Rellenar un formulario a mano para cada caso (vacío, fecha pasada, categoría inventada…) es lento. Los tests lo hacen en milisegundos:
+
+```bash
+php artisan make:test ActivityFormTest --phpunit
+php artisan make:test ContactFormTest --phpunit
+```
+
+Algunos ejemplos de `tests/Feature/ActivityFormTest.php`:
+
+```php
+use RefreshDatabase;
+
+private User $demoUser;
+
+private Category $category;
+
+protected function setUp(): void
+{
+    parent::setUp();
+
+    $this->demoUser = User::factory()->create(['email' => 'demo@activate.test']);
+    $this->category = Category::factory()->create(['name' => 'Tecnología']);
+}
+
+/** Datos válidos; cada test cambia solo lo que quiere probar. */
+private function validPayload(array $overrides = []): array
+{
+    return array_merge([
+        'title' => 'Taller de Git',
+        'description' => 'Aprende a usar ramas, commits y pull requests.',
+        'location' => 'Aula 101',
+        'starts_at' => now()->addWeek()->format('Y-m-d\TH:i'),
+        'capacity' => '20',
+        'category_id' => (string) $this->category->id,
+    ], $overrides);
+}
+
+public function test_empty_form_returns_errors_instead_of_a_sql_error(): void
+{
+    $this->from(route('activities.create'))
+        ->post(route('activities.store'), [])
+        ->assertRedirect(route('activities.create'))
+        ->assertSessionHasErrors(['title', 'description', 'location', 'starts_at', 'capacity', 'category_id']);
+
+    $this->assertDatabaseCount('activities', 0);
+}
+
+public function test_validation_messages_are_in_spanish(): void
+{
+    $this->post(route('activities.store'), $this->validPayload(['title' => '']))
+        ->assertSessionHasErrors(['title' => 'El campo título es obligatorio.']);
+}
+
+public function test_injected_user_id_is_ignored(): void
+{
+    $otherUser = User::factory()->create();
+
+    $this->post(route('activities.store'), $this->validPayload([
+        'user_id' => $otherUser->id,
+    ]));
+
+    $this->assertSame($this->demoUser->id, Activity::sole()->user_id);
+}
+```
+
+- `$this->post(ruta, datos)` envía el formulario. En los tests no hace falta el token CSRF: Laravel no lo comprueba al ejecutar tests.
+- `from(...)` indica desde qué página "venimos", para comprobar que al fallar nos devuelve ahí.
+- `assertSessionHasErrors([...])` comprueba qué campos fallaron y, si se indica, con qué mensaje.
+- `assertDatabaseCount('activities', 0)` confirma que no se guardó nada.
+- `Activity::sole()` devuelve la única actividad que hay (y falla si hay cero o más de una).
+
+En el repositorio tienes los dos archivos completos: también comprueban la fecha pasada, la categoría inexistente, que el formulario conserva lo escrito tras un error, el asunto no permitido o la casilla de privacidad sin marcar.
+
+```bash
+php artisan test
+```
+
+### ✅ Comprueba la sesión 6
+
+```bash
+php artisan migrate:fresh --seed
+php artisan serve
+```
+
+- El menú tiene los enlaces **Nueva actividad** y **Contacto**, y solo se marca el de la página actual.
+- `/activities/create` muestra el formulario con las categorías en el desplegable (no da 404).
+- Si envías el formulario **vacío**, vuelves a él con un error en castellano bajo cada campo y los campos marcados en rojo.
+- Si pones una fecha pasada, ves "La actividad tiene que programarse en el futuro.", y lo que habías escrito sigue ahí.
+- Con datos correctos, llegas a la página de la nueva actividad con el mensaje verde "Actividad publicada.". Si recargas (F5), el mensaje desaparece y la actividad **no** se duplica.
+- En `/contact`, si no marcas la casilla de privacidad ves "Debes aceptar la política de privacidad.". Al enviarlo bien, el mensaje aparece en la tabla `contact_messages` (míralo en HeidiSQL o phpMyAdmin).
+- `php artisan test` pasa en verde.
+- **Experimento:** quita `@csrf` del formulario de contacto y envíalo: verás el error **419 Page Expired**. Vuelve a ponerlo.
+
+Compara con el resultado final: `git diff sesion-05 sesion-06`.
+
+---
+
+## 7. Chuleta de comandos
 
 ```bash
 # Servidor
@@ -1667,6 +2253,7 @@ php artisan make:model Nombre -m        # modelo + migración
 php artisan make:migration create_x_table
 php artisan make:factory NombreFactory --model=Nombre
 php artisan make:seeder NombreSeeder
+php artisan make:test NombreTest --phpunit
 
 # Base de datos
 php artisan db:show                     # conexión, versión de MySQL y tablas
@@ -1682,13 +2269,17 @@ php artisan tinker
 php artisan route:list --except-vendor
 php artisan optimize:clear              # limpia cachés (config, rutas, vistas)
 
+# Idiomas (paquete laravel-lang/common)
+php artisan lang:add es                 # añade las traducciones al castellano
+php artisan lang:update                 # actualiza las traducciones instaladas
+
 # Tests
 php artisan test
 ```
 
 ---
 
-## 7. Problemas frecuentes
+## 8. Problemas frecuentes
 
 | Síntoma | Causa probable / solución |
 |---------|---------------------------|
@@ -1706,11 +2297,18 @@ php artisan test
 | `SQLSTATE[HY000] [1045] Access denied for user ...` | Usuario o contraseña incorrectos en `DB_USERNAME` / `DB_PASSWORD`. |
 | `could not find driver` | Falta la extensión `pdo_mysql` (o `pdo_sqlite` al pasar los tests). Actívala en el `php.ini`. |
 | Las tablas no cambian en HeidiSQL/phpMyAdmin | Pulsa *Actualizar* (F5): no se refrescan solas. |
+| `419 Page Expired` al enviar un formulario | Falta `@csrf` dentro del `<form>`, o la sesión caducó: recarga la página del formulario. |
+| `/activities/create` da 404 | La ruta `/activities/{activity}` está antes que `/activities/create`. Pon `create` primero (ver 6.2). |
+| `The POST method is not supported for route ...` | El `action` del formulario apunta a una ruta que solo acepta `GET`. Revisa `route('...store')` y que exista la ruta `Route::post`. |
+| El formulario aparece vacío después de un error | Falta `value="{{ old('campo') }}"` (o `{{ old('campo') }}` dentro del `<textarea>`). |
+| Los errores de validación salen en inglés | Instala las traducciones (`composer require laravel-lang/common --dev` y `php artisan lang:add es`) y comprueba `APP_LOCALE=es`. |
+| Un campo se valida pero no se guarda | No está en el `#[Fillable]` del modelo, o lo quitaste del array antes de `create()`. |
+| `404` al publicar una actividad | No existe el usuario `demo@activate.test`: ejecuta `php artisan migrate:fresh --seed`. |
 | Un cambio en `.env` o en rutas no se aplica | `php artisan optimize:clear` y reinicia `php artisan serve`. |
 
 ---
 
-## 8. Glosario
+## 9. Glosario
 
 - **Ruta**: asociación entre una URL + método HTTP y el código que la atiende.
 - **Controlador**: clase que recibe la petición, obtiene los datos y devuelve una respuesta (normalmente una vista).
@@ -1729,6 +2327,11 @@ php artisan test
 - **Tabla pivote**: tabla intermedia de una relación N:M (`activity_user`).
 - **N+1**: hacer una consulta extra por cada elemento de una lista.
 - **Eager loading**: cargar las relaciones por adelantado con `with()` / `load()`.
+- **CSRF**: ataque en el que otra web envía un formulario a tu aplicación en nombre de un usuario. `@csrf` lo impide.
+- **Validación**: comprobar en el servidor que los datos recibidos cumplen unas reglas antes de usarlos.
+- **Old input**: los datos que envió el usuario, que Laravel guarda para volver a rellenar el formulario si hay errores (`old()`).
+- **Mensaje flash**: dato guardado en la sesión que solo dura hasta la siguiente petición (`->with(...)`, `session(...)`).
+- **POST/Redirect/GET**: después de procesar un `POST`, redirigir a una página `GET` para que recargar no reenvíe el formulario.
 
 ---
 
