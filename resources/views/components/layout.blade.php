@@ -18,6 +18,8 @@
     
 
     <main class="container">
+        @include('partials.flash')
+
         {{ $slot }}
     </main>
 

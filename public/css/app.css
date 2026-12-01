@@ -41,3 +41,24 @@ footer {
 .activity-card--featured {
     border-top: 4px solid #e53935;
 }
+
+/* Mensajes flash (partials/flash.blade.php) */
+.flash {
+    padding: var(--pico-spacing);
+    margin-bottom: var(--pico-spacing);
+    border-radius: var(--pico-border-radius);
+}
+
+.flash--success {
+    background: #e8f5e9;
+    border-left: 4px solid #2e7d32;
+    color: #1b5e20;
+}
+
+/* Errores de validación bajo cada campo */
+.field-error {
+    display: block;
+    margin-top: -0.5rem;
+    margin-bottom: var(--pico-spacing);
+    color: var(--pico-del-color);
+}
