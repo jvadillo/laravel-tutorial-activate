@@ -62,3 +62,25 @@ footer {
     margin-bottom: var(--pico-spacing);
     color: var(--pico-del-color);
 }
+
+/* Botones Editar / Borrar en el detalle (sesión 7) */
+.actions {
+    display: flex;
+    gap: var(--pico-spacing);
+    align-items: center;
+    margin-bottom: var(--pico-spacing);
+}
+
+.actions form {
+    margin: 0;
+}
+
+.actions button,
+.actions [role="button"] {
+    margin: 0;
+}
+
+/* Mensajes de contacto sin leer (reto de la sesión 7) */
+.unread {
+    font-weight: bold;
+}

@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\StoreActivityRequest;
+use App\Http\Requests\UpdateActivityRequest;
 use App\Models\Activity;
 use App\Models\Category;
 use App\Models\User;
@@ -33,38 +35,49 @@ class ActivityController extends Controller
     public function create(): View
     {
         return view('activities.create', [
+            'activity' => new Activity,   // actividad vacía y sin guardar: así _form siempre tiene $activity
             'categories' => Category::orderBy('name')->get(),
         ]);
     }
 
-    public function store(Request $request): RedirectResponse
+    /**
+     * Cuando se ejecuta, StoreActivityRequest ya ha validado los datos.
+     */
+    public function store(StoreActivityRequest $request): RedirectResponse
     {
-        $validated = $request->validate([
-            'title' => ['required', 'string', 'min:5', 'max:120'],
-            'description' => ['required', 'string', 'min:20'],
-            'location' => ['required', 'string', 'max:120'],
-            'starts_at' => ['required', 'date', 'after:now'],
-            'capacity' => ['required', 'integer', 'min:1', 'max:500'],
-            'category_id' => ['required', 'integer', 'exists:categories,id'],
-        ], [
-            'starts_at.after' => 'La actividad tiene que programarse en el futuro.',
-        ], [
-            'title' => 'título',
-            'description' => 'descripción',
-            'location' => 'lugar',
-            'starts_at' => 'fecha de inicio',
-            'capacity' => 'plazas',
-            'category_id' => 'categoría',
-        ]);
-
         // ⚠️ Provisional: hasta la sesión 8 (autenticación) organiza el usuario demo
         $organizer = User::where('email', 'demo@activate.test')->firstOrFail();
 
-        // Guardamos $validated, nunca $request->all(): lo que no está en las reglas no llega a la BD
-        $activity = $organizer->organizedActivities()->create($validated);
+        // validated(), nunca all(): lo que no está en las reglas no llega a la BD
+        $activity = $organizer->organizedActivities()->create($request->validated());
 
         // Patrón POST/Redirect/GET + mensaje flash
         return redirect()->route('activities.show', $activity)
             ->with('success', 'Actividad publicada.');
+    }
+
+    public function edit(Activity $activity): View
+    {
+        return view('activities.edit', [
+            'activity' => $activity,
+            'categories' => Category::orderBy('name')->get(),
+        ]);
+    }
+
+    public function update(UpdateActivityRequest $request, Activity $activity): RedirectResponse
+    {
+        $activity->update($request->validated());
+
+        return redirect()->route('activities.show', $activity)
+            ->with('success', 'Actividad actualizada.');
+    }
+
+    public function destroy(Activity $activity): RedirectResponse
+    {
+        // Las inscripciones se borran solas: cascadeOnDelete en activity_user
+        $activity->delete();
+
+        return redirect()->route('activities.index')
+            ->with('success', 'Actividad eliminada.');
     }
 }

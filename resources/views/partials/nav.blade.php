@@ -24,5 +24,9 @@
             <a href="{{ route('contact.create') }}"
                 @if (request()->routeIs('contact.*')) aria-current="page" @endif>Contacto</a>
         </li>
+        <li>
+            <a href="{{ route('contact-messages.index') }}"
+                @if (request()->routeIs('contact-messages.*')) aria-current="page" @endif>Mensajes</a>
+        </li>
     </ul>
 </nav>

@@ -25,6 +25,19 @@
         </ul>
     </article>
 
+    <div class="actions">
+        {{-- Editar es un enlace: solo MUESTRA un formulario (GET) --}}
+        <a href="{{ route('activities.edit', $activity) }}" role="button" class="secondary">Editar</a>
+
+        {{-- Borrar MODIFICA datos: formulario con @csrf y @method('DELETE'), nunca un enlace --}}
+        <form method="POST" action="{{ route('activities.destroy', $activity) }}"
+            onsubmit="return confirm('¿Seguro que quieres borrar esta actividad?')">
+            @csrf
+            @method('DELETE')
+            <button type="submit" class="contrast">Borrar</button>
+        </form>
+    </div>
+
     <h2>Asistentes</h2>
 
     <p>👥 Inscritos: {{ $activity->attendees->count() }} / {{ $activity->capacity }}</p>

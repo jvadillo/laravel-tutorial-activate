@@ -2,7 +2,7 @@
 
 **Actívate** es una aplicación web para consultar las actividades de un centro educativo (talleres, charlas, excursiones, deporte…), ver quién las organiza y quién se ha apuntado.
 
-Este README es un **tutorial guiado** para que alguien que **nunca ha usado Laravel** construya la aplicación desde cero y llegue al mismo resultado que el último tag del repositorio (`sesion-05`).
+Este README es un **tutorial guiado** para que alguien que **nunca ha usado Laravel** construya la aplicación desde cero y llegue al mismo resultado que el último tag del repositorio (`sesion-07`).
 
 > Tecnologías: **Laravel 13**, **PHP 8.3+**, **MySQL**, **Blade** y **Pico.css**.
 
@@ -16,9 +16,14 @@ Este README es un **tutorial guiado** para que alguien que **nunca ha usado Lara
 3. [Sesión 1-3 → tag `sesion-03`: rutas, controladores y vistas Blade](#3-sesiones-1-3--tag-sesion-03-rutas-controladores-y-vistas-blade)
 4. [Sesión 4 → tag `sesion-04`: base de datos, migraciones y Eloquent](#4-sesión-4--tag-sesion-04-base-de-datos-migraciones-y-eloquent)
 5. [Sesión 5 → tag `sesion-05`: relaciones, factories y seeders](#5-sesión-5--tag-sesion-05-relaciones-factories-y-seeders)
-6. [Chuleta de comandos](#6-chuleta-de-comandos)
-7. [Problemas frecuentes](#7-problemas-frecuentes)
-8. [Glosario](#8-glosario)
+6. [Sesión 6 → tag `sesion-06`: formularios y validación](#6-sesión-6--tag-sesion-06-formularios-y-validación)
+7. [Sesión 7 → tag `sesion-07`: CRUD completo](#7-sesión-7--tag-sesion-07-crud-completo)
+
+Anexos:
+
+- A. [Chuleta de comandos](#a-chuleta-de-comandos)
+- B. [Problemas frecuentes](#b-problemas-frecuentes)
+- C. [Glosario](#c-glosario)
 
 ---
 
@@ -31,6 +36,8 @@ Cada **tag** de Git es una "foto" del proyecto al final de una sesión:
 | `sesion-03` | Web navegable con rutas, controladores, layout, componentes Blade. Los datos están **escritos a mano** en arrays PHP. |
 | `sesion-04` | Los datos pasan a una **base de datos** (migraciones + modelos Eloquent + seeder). |
 | `sesion-05` | **Relaciones** entre modelos (categoría, organizador, asistentes), **factories**, datos falsos masivos, paginación y página de perfil de usuario. |
+| `sesion-06` | **Formularios**: publicar actividades y formulario de contacto, con **CSRF**, **validación**, errores en castellano, `old()` y mensajes *flash*. |
+| `sesion-07` | **CRUD completo**: editar y borrar, `Route::resource`, formulario compartido, **Form Requests** y gestión de los mensajes de contacto. |
 
 Para ver el código de cualquier sesión:
 
@@ -191,7 +198,7 @@ Si ya la has creado con HeidiSQL, phpMyAdmin o SQL, comprueba que Laravel se con
 php artisan db:show
 ```
 
-Si ves los datos de la conexión (MySQL, base de datos `activate`…), todo está listo. Si da error, mira la tabla de [problemas frecuentes](#7-problemas-frecuentes).
+Si ves los datos de la conexión (MySQL, base de datos `activate`…), todo está listo. Si da error, mira la tabla de [problemas frecuentes](#b-problemas-frecuentes).
 
 > ¿Te había creado `composer create-project` un archivo `database/database.sqlite`? Ya no lo necesitas; puedes borrarlo.
 
@@ -413,7 +420,7 @@ Comprueba tus rutas:
 php artisan route:list --except-vendor
 ```
 
-> 💡 **Extra:** cuando varias rutas comparten controlador, prefijo y nombre, se pueden agrupar (en el repo está comentado como ejemplo):
+> 💡 **Extra:** cuando varias rutas comparten controlador, prefijo y nombre, se pueden agrupar:
 >
 > ```php
 > Route::controller(ActivityController::class)
@@ -1655,7 +1662,1232 @@ Compara con el resultado final: `git diff sesion-04 sesion-05`.
 
 ---
 
-## 6. Chuleta de comandos
+## 6. Sesión 6 → tag `sesion-06`: formularios y validación
+
+**Objetivo:** hasta ahora la aplicación solo **muestra** datos. En esta sesión el usuario los **envía**: un formulario para **publicar actividades** y otro de **contacto**. Aprenderás a recibir datos con seguridad (CSRF), validarlos, mostrar los errores sin perder lo escrito y redirigir con un mensaje.
+
+### 6.1. Los formularios van por parejas
+
+Cada formulario necesita **dos rutas**:
+
+| Verbo | URL | Acción | Para qué |
+|-------|-----|--------|----------|
+| GET  | `/activities/create` | `create` | **Mostrar** el formulario vacío |
+| POST | `/activities`        | `store`  | **Recibir** los datos y guardarlos |
+
+En `routes/web.php`, añade las dos rutas **antes** de `/activities/{activity}`:
+
+```php
+// create va ANTES que /{activity}: si no, "create" se interpretaría como un id → 404
+Route::get('/activities/create', [ActivityController::class, 'create'])
+    ->name('activities.create');
+
+Route::post('/activities', [ActivityController::class, 'store'])
+    ->name('activities.store');
+
+Route::get('/activities/{activity}', [ActivityController::class, 'show'])
+    ->name('activities.show');
+```
+
+> ❓ **¿Por qué el orden?** Laravel prueba las rutas **de arriba abajo** y se queda con la primera que encaja. Si `/activities/{activity}` estuviera antes, la URL `/activities/create` encajaría con ella (`{activity}` = `"create"`), Laravel buscaría la actividad con id `create` y daría **404**.
+
+### 6.2. Traducir los mensajes de validación
+
+Laravel trae los mensajes de error en inglés. El paquete **Laravel Lang** añade las traducciones:
+
+```bash
+composer require laravel-lang/common --dev
+php artisan lang:add es
+```
+
+Se crea la carpeta `lang/es/` (con `validation.php`, `pagination.php`…) y `lang/es.json`. Como en el `.env` tenemos `APP_LOCALE=es`, los errores saldrán en castellano: *«El campo título es obligatorio.»*
+
+### 6.3. Mostrar el formulario: `create()`
+
+En `ActivityController` (añade `use App\Models\Category;`):
+
+```php
+public function create(): View
+{
+    return view('activities.create', [
+        'categories' => Category::orderBy('name')->get(),   // para el <select>
+    ]);
+}
+```
+
+### 6.4. La vista del formulario
+
+Crea `resources/views/activities/create.blade.php`:
+
+```blade
+<x-layout title="Nueva actividad">
+    <h1>Nueva actividad</h1>
+
+    {{-- novalidate: desactivamos la validación HTML5 para comprobar la del servidor --}}
+    <form method="POST" action="{{ route('activities.store') }}" novalidate>
+        @csrf
+
+        <label for="title">Título</label>
+        <input id="title" name="title" value="{{ old('title') }}"
+            @error('title') aria-invalid="true" @enderror>
+        @error('title')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+
+        <label for="description">Descripción</label>
+        <textarea id="description" name="description" rows="4"
+            @error('description') aria-invalid="true" @enderror>{{ old('description') }}</textarea>
+        @error('description')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+
+        {{-- location, starts_at (type="datetime-local") y capacity (type="number"): mismo patrón --}}
+
+        <label for="category_id">Categoría</label>
+        <select id="category_id" name="category_id"
+            @error('category_id') aria-invalid="true" @enderror>
+            <option value="">Elige una categoría…</option>
+            @foreach ($categories as $category)
+                {{-- == y no ===: old() devuelve "3" y el id es 3 --}}
+                <option value="{{ $category->id }}" @selected(old('category_id') == $category->id)>
+                    {{ $category->name }}
+                </option>
+            @endforeach
+        </select>
+        @error('category_id')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+
+        <button>Publicar</button>
+    </form>
+</x-layout>
+```
+
+Las piezas nuevas:
+
+| Pieza | Qué hace |
+|-------|----------|
+| `@csrf` | Genera `<input type="hidden" name="_token" value="…">`. Laravel **rechaza con un 419** cualquier POST sin ese token. Protege del ataque **CSRF**: que otra web haga que tu navegador envíe un formulario a la nuestra sin que te enteres. |
+| `old('title')` | El valor que el usuario escribió **antes** de que fallara la validación. Así no tiene que volver a escribirlo todo. |
+| `@error('title') … @enderror` | El bloque solo se pinta si el campo `title` tiene un error; dentro, `$message` es el texto del error. |
+| `aria-invalid="true"` | Pico.css pinta el campo en rojo y los lectores de pantalla anuncian el error. |
+| `@selected(...)` | Escribe `selected` si la condición es verdadera. Existen también `@checked`, `@disabled`… |
+
+### 6.5. Recibir y validar: `store()`
+
+```php
+use App\Models\User;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+
+public function store(Request $request): RedirectResponse
+{
+    $validated = $request->validate([
+        'title' => ['required', 'string', 'min:5', 'max:120'],
+        'description' => ['required', 'string', 'min:20'],
+        'location' => ['required', 'string', 'max:120'],
+        'starts_at' => ['required', 'date', 'after:now'],
+        'capacity' => ['required', 'integer', 'min:1', 'max:500'],
+        'category_id' => ['required', 'integer', 'exists:categories,id'],
+    ], [
+        'starts_at.after' => 'La actividad tiene que programarse en el futuro.',   // mensaje propio
+    ], [
+        'title' => 'título',                // nombre "humano" del campo en los mensajes
+        'description' => 'descripción',
+        'location' => 'lugar',
+        'starts_at' => 'fecha de inicio',
+        'capacity' => 'plazas',
+        'category_id' => 'categoría',
+    ]);
+
+    // ⚠️ Provisional: hasta la sesión 8 (autenticación) organiza el usuario demo
+    $organizer = User::where('email', 'demo@activate.test')->firstOrFail();
+
+    // Guardamos $validated, nunca $request->all(): lo que no está en las reglas no llega a la BD
+    $activity = $organizer->organizedActivities()->create($validated);
+
+    // Patrón POST/Redirect/GET + mensaje flash
+    return redirect()->route('activities.show', $activity)
+        ->with('success', 'Actividad publicada.');
+}
+```
+
+Qué pasa al enviar:
+
+1. `validate()` comprueba cada regla. Si **alguna falla**, Laravel **no ejecuta el resto del método**: redirige de vuelta al formulario con los errores (`$errors`) y lo escrito (`old()`).
+2. Si todo va bien, devuelve un array **solo con los campos validados**. Si alguien añade a mano un campo `user_id` al formulario (con F12), no está en las reglas y **se descarta**.
+3. `organizedActivities()->create(...)` crea la actividad y rellena `user_id` con el organizador (por eso `user_id` no necesita estar en `#[Fillable]`).
+4. **POST/Redirect/GET**: tras guardar **siempre se redirige**. Si devolviéramos una vista, al pulsar F5 el navegador reenviaría el POST y se crearía otra actividad.
+5. `->with('success', '…')` guarda un **mensaje flash**: vive en la sesión solo durante **la siguiente petición**.
+
+Reglas de validación útiles:
+
+| Regla | Significado |
+|-------|-------------|
+| `required` | Obligatorio (no vacío). |
+| `string`, `integer`, `date`, `email` | Tipo de dato. |
+| `min:5` / `max:120` | Longitud mínima/máxima (en textos) o valor (en números). |
+| `after:now` | Fecha posterior a ahora. |
+| `exists:categories,id` | Debe existir una fila en `categories` con ese `id`. |
+| `in:a,b,c` o `Rule::in([...])` | Solo valores de una lista. |
+| `accepted` | Casilla marcada (`1`, `on`, `yes`, `true`). |
+
+### 6.6. Mostrar el mensaje flash
+
+Crea `resources/views/partials/flash.blade.php`:
+
+```blade
+@if (session('success'))
+    <div class="flash flash--success" role="status">{{ session('success') }}</div>
+@endif
+```
+
+E inclúyelo en el layout, justo encima del contenido:
+
+```blade
+<main class="container">
+    @include('partials.flash')
+
+    {{ $slot }}
+</main>
+```
+
+Añade los estilos al final de `public/css/app.css`:
+
+```css
+/* Mensajes flash (partials/flash.blade.php) */
+.flash {
+    padding: var(--pico-spacing);
+    margin-bottom: var(--pico-spacing);
+    border-radius: var(--pico-border-radius);
+}
+
+.flash--success {
+    background: #e8f5e9;
+    border-left: 4px solid #2e7d32;
+    color: #1b5e20;
+}
+
+/* Errores de validación bajo cada campo */
+.field-error {
+    display: block;
+    margin-top: -0.5rem;
+    margin-bottom: var(--pico-spacing);
+    color: var(--pico-del-color);
+}
+```
+
+Y en el menú (`partials/nav.blade.php`), un enlace **Nueva actividad**. Como ahora hay dos enlaces que empiezan por `activities.`, el de *Actividades* se marca solo en `index` y `show`:
+
+```blade
+<li>
+    <a href="{{ route('activities.index') }}"
+        @if (request()->routeIs('activities.index', 'activities.show')) aria-current="page" @endif>Actividades</a>
+</li>
+<li>
+    <a href="{{ route('activities.create') }}"
+        @if (request()->routeIs('activities.create')) aria-current="page" @endif>Nueva actividad</a>
+</li>
+```
+
+### 6.7. Segundo formulario: contacto
+
+Practicamos todo lo anterior con un formulario que guarda los mensajes en una tabla nueva.
+
+```bash
+php artisan make:model ContactMessage -m
+php artisan make:controller ContactController
+```
+
+**Migración** (`xxxx_create_contact_messages_table.php`):
+
+```php
+Schema::create('contact_messages', function (Blueprint $table) {
+    $table->id();
+    $table->string('name', 100);
+    $table->string('email');
+    $table->string('subject', 20);
+    $table->text('message');
+    $table->timestamps();
+});
+```
+
+**Modelo** (`app/Models/ContactMessage.php`). Los asuntos posibles se guardan en una **constante**: la usan la vista (para el `<select>`) y la validación (para no aceptar otros):
+
+```php
+#[Fillable(['name', 'email', 'subject', 'message'])]
+class ContactMessage extends Model
+{
+    /**
+     * Valores permitidos para el asunto, con su etiqueta para el <select>.
+     *
+     * @var array<string, string>
+     */
+    public const SUBJECTS = [
+        'duda' => 'Duda',
+        'propuesta' => 'Propuesta',
+        'incidencia' => 'Incidencia',
+    ];
+}
+```
+
+**Controlador**:
+
+```php
+use App\Models\ContactMessage;
+use Illuminate\Support\Arr;
+use Illuminate\Validation\Rule;
+
+class ContactController extends Controller
+{
+    public function create(): View
+    {
+        return view('contact.create', [
+            'subjects' => ContactMessage::SUBJECTS,
+        ]);
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:100'],
+            'email' => ['required', 'email'],
+            'subject' => ['required', Rule::in(array_keys(ContactMessage::SUBJECTS))],
+            'message' => ['required', 'string', 'min:20', 'max:2000'],
+            'privacy' => ['accepted'],
+        ], [
+            'privacy.accepted' => 'Debes aceptar la política de privacidad.',
+        ], [
+            'name' => 'nombre',
+            'email' => 'correo electrónico',
+            'subject' => 'asunto',
+            'message' => 'mensaje',
+            'privacy' => 'política de privacidad',
+        ]);
+
+        // privacy se valida pero no se guarda: no es una columna de la tabla
+        ContactMessage::create(Arr::except($validated, 'privacy'));
+
+        return redirect()->route('contact.create')
+            ->with('success', 'Gracias por tu mensaje. Te responderemos pronto.');
+    }
+}
+```
+
+**Rutas**:
+
+```php
+Route::get('/contact', [ContactController::class, 'create'])->name('contact.create');
+Route::post('/contact', [ContactController::class, 'store'])->name('contact.store');
+```
+
+**Un componente para no repetir campos.** Cada `<input>` repite el mismo patrón (label, input, `old()`, `@error`). Lo convertimos en el componente `resources/views/components/form/input.blade.php`:
+
+```blade
+@props(['name', 'label', 'type' => 'text'])
+
+<label for="{{ $name }}">{{ $label }}</label>
+<input type="{{ $type }}" id="{{ $name }}" name="{{ $name }}" value="{{ old($name) }}"
+    @error($name) aria-invalid="true" @enderror
+    {{ $attributes }}>
+@error($name)
+    <small class="field-error">{{ $message }}</small>
+@enderror
+```
+
+> La carpeta `components/form/` se traduce en un punto: `<x-form.input>`. `{{ $attributes }}` imprime cualquier atributo extra que le pasemos (`maxlength="100"`, `placeholder`…).
+
+**Vista** `resources/views/contact/create.blade.php`:
+
+```blade
+<x-layout title="Contacto">
+    <h1>Contacto</h1>
+    <p>¿Tienes una duda, una propuesta de actividad o quieres avisarnos de una incidencia? Escríbenos.</p>
+
+    <form method="POST" action="{{ route('contact.store') }}" novalidate>
+        @csrf
+
+        <x-form.input name="name" label="Nombre" maxlength="100" />
+        <x-form.input name="email" label="Correo electrónico" type="email" />
+
+        <label for="subject">Asunto</label>
+        <select id="subject" name="subject" @error('subject') aria-invalid="true" @enderror>
+            <option value="">Elige un asunto…</option>
+            @foreach ($subjects as $value => $label)
+                <option value="{{ $value }}" @selected(old('subject') === $value)>{{ $label }}</option>
+            @endforeach
+        </select>
+        @error('subject')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+
+        <label for="message">Mensaje</label>
+        <textarea id="message" name="message" rows="6"
+            @error('message') aria-invalid="true" @enderror>{{ old('message') }}</textarea>
+        @error('message')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+
+        <label>
+            <input type="checkbox" name="privacy" value="1" @checked(old('privacy'))
+                @error('privacy') aria-invalid="true" @enderror>
+            He leído y acepto la política de privacidad
+        </label>
+        @error('privacy')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+
+        <button>Enviar</button>
+    </form>
+</x-layout>
+```
+
+Añade un enlace **Contacto** al menú (`request()->routeIs('contact.*')`) y ejecuta la migración:
+
+```bash
+php artisan migrate
+```
+
+### 6.8. Tests de los formularios
+
+Los tests de `tests/Feature/ActivityFormTest.php` y `tests/Feature/ContactFormTest.php` envían formularios igual que un navegador y comprueban el resultado:
+
+```php
+public function test_empty_form_returns_errors_instead_of_a_sql_error(): void
+{
+    $this->from(route('activities.create'))
+        ->post(route('activities.store'), [])
+        ->assertRedirect(route('activities.create'))
+        ->assertSessionHasErrors(['title', 'description', 'location', 'starts_at', 'capacity', 'category_id']);
+
+    $this->assertDatabaseCount('activities', 0);
+}
+```
+
+- `post(...)` envía la petición. En los tests **no hace falta el token CSRF**: Laravel lo desactiva automáticamente.
+- `assertSessionHasErrors([...])` comprueba qué campos han fallado.
+- `assertDatabaseCount('activities', 0)` comprueba que no se ha guardado nada.
+
+```bash
+php artisan test
+```
+
+### ✅ Comprueba la sesión 6
+
+- `/activities/create` muestra el formulario (no un 404) con las categorías en el `<select>`.
+- Envía el formulario **vacío**: cada campo muestra su error **en castellano** y en rojo.
+- Escribe un título de 3 letras y una fecha pasada: el resto de campos **conserva lo escrito** y la fecha muestra *«La actividad tiene que programarse en el futuro.»*
+- Envía un formulario correcto: te lleva al detalle con el mensaje verde *«Actividad publicada.»* Pulsa F5: el mensaje desaparece y **no** se crea otra actividad.
+- Borra el `@csrf` del formulario y envíalo: **419 Page Expired**. Vuelve a ponerlo.
+- `/contact`: el mensaje se guarda en `contact_messages` (míralo en HeidiSQL) sin columna `privacy`.
+
+Compara: `git diff sesion-05 sesion-06`.
+
+---
+
+## 7. Sesión 7 → tag `sesion-07`: CRUD completo
+
+**Objetivo:** completar el **CRUD** (*Create, Read, Update, Delete*) de actividades: **editar** y **borrar**. Por el camino:
+
+- Enviar PUT, PATCH y DELETE desde un formulario HTML (***method spoofing***).
+- Declarar las 7 rutas de un recurso con **una sola línea**: `Route::resource`.
+- Usar **un mismo formulario** para crear y para editar.
+- Sacar la validación del controlador a una ***Form Request***.
+- Practicar todo con un segundo recurso: la gestión de los **mensajes de contacto**.
+
+### 7.1. Las 7 acciones de un recurso
+
+Un **recurso** es cada «cosa» que gestiona la aplicación: actividades, categorías, mensajes… Laravel propone una **convención**: 7 acciones, 7 nombres, 7 URLs.
+
+| Verbo | URI | Acción | Nombre | Para qué | |
+|-------|-----|--------|--------|----------|---|
+| GET | `/activities` | `index` | `activities.index` | Listado | ✅ |
+| GET | `/activities/create` | `create` | `activities.create` | **Mostrar** el formulario de alta | ✅ |
+| POST | `/activities` | `store` | `activities.store` | **Recibir** el alta y guardarla | ✅ |
+| GET | `/activities/{activity}` | `show` | `activities.show` | Detalle | ✅ |
+| GET | `/activities/{activity}/edit` | `edit` | `activities.edit` | **Mostrar** el formulario de edición | 🆕 |
+| PUT/PATCH | `/activities/{activity}` | `update` | `activities.update` | **Recibir** la edición y guardarla | 🆕 |
+| DELETE | `/activities/{activity}` | `destroy` | `activities.destroy` | Borrar | 🆕 |
+
+Fíjate en que **tres acciones comparten la URL** `/activities/5`. Lo que las distingue es el **verbo HTTP**: la URL dice **sobre qué** actuamos y el verbo **qué** hacemos. Es la idea de **REST**.
+
+- `PUT` = **sustituye** el recurso entero (lo usaremos con el formulario completo).
+- `PATCH` = **modifica algunos campos** (lo usaremos para «marcar como leído»).
+- Laravel envía los dos a `update()`.
+
+### 7.2. *Method spoofing*: PUT y DELETE desde HTML
+
+Un formulario HTML **solo sabe enviar GET y POST**. Para los otros verbos, Laravel usa un truco: enviamos un **POST** con un campo oculto `_method` que dice cuál es el verbo de verdad.
+
+```blade
+<form method="POST" action="{{ route('activities.destroy', $activity) }}">
+    @csrf
+    @method('DELETE')   {{-- genera <input type="hidden" name="_method" value="DELETE"> --}}
+    <button>Borrar</button>
+</form>
+```
+
+1. El navegador envía `POST /activities/5` con `_method=DELETE`.
+2. Laravel ve el campo `_method` y trata la petición **como si fuera DELETE**.
+3. El *router* busca la ruta `DELETE /activities/{activity}` → `destroy()`.
+
+> ⚠️ Para el navegador sigue siendo un POST: **`@csrf` sigue siendo obligatorio** (sin él → 419).
+>
+> ❓ **¿Y un simple enlace `<a href="/activities/5/delete">`?** ¡No! Un enlace es un **GET**, y **un GET nunca modifica datos**: los buscadores, las previsualizaciones de enlaces o un `<img src="…">` malicioso podrían dispararlo sin que nadie pulse nada.
+
+### 7.3. Las inscripciones se borran con la actividad
+
+Al borrar una actividad, ¿qué pasa con sus filas en `activity_user`? En la sesión 5 la clave foránea `activity_id` se creó con `restrictOnDelete()`: MySQL **impediría** borrar cualquier actividad con inscritos (`SQLSTATE[23000]: Integrity constraint violation`). Queremos `cascadeOnDelete()`: al borrar la actividad, se borran sus inscripciones.
+
+Una migración que ya se ha ejecutado (y que tienen tus compañeros) **no se edita**: se crea **otra** que haga el cambio.
+
+```bash
+php artisan make:migration change_activity_foreign_key_on_activity_user_table
+```
+
+```php
+public function up(): void
+{
+    Schema::table('activity_user', function (Blueprint $table) {
+        $table->dropForeign(['activity_id']);   // quitamos la clave foránea antigua…
+        $table->foreign('activity_id')->references('id')->on('activities')->cascadeOnDelete();   // …y la creamos de nuevo
+    });
+}
+
+public function down(): void
+{
+    Schema::table('activity_user', function (Blueprint $table) {
+        $table->dropForeign(['activity_id']);
+        $table->foreign('activity_id')->references('id')->on('activities')->restrictOnDelete();
+    });
+}
+```
+
+- `Schema::table` (y no `Schema::create`) **modifica** una tabla que ya existe.
+- `down()` deshace exactamente lo que hizo `up()`, para que `migrate:rollback` funcione.
+
+```bash
+php artisan migrate
+```
+
+### 7.4. `edit()`, `update()` y `destroy()`
+
+En `ActivityController`:
+
+```php
+public function edit(Activity $activity): View
+{
+    return view('activities.edit', [
+        'activity' => $activity,
+        'categories' => Category::orderBy('name')->get(),
+    ]);
+}
+
+public function update(Request $request, Activity $activity): RedirectResponse
+{
+    $validated = $request->validate([
+        // las mismas reglas que en store()… 🤔 (lo arreglamos en 7.8)
+    ]);
+
+    $activity->update($validated);
+
+    return redirect()->route('activities.show', $activity)
+        ->with('success', 'Actividad actualizada.');
+}
+
+public function destroy(Activity $activity): RedirectResponse
+{
+    // Las inscripciones se borran solas: cascadeOnDelete en activity_user
+    $activity->delete();
+
+    return redirect()->route('activities.index')
+        ->with('success', 'Actividad eliminada.');
+}
+```
+
+- `edit()` es como `create()`, pero además pasa **la actividad** que vamos a editar. La trae el *binding* a partir de `{activity}`.
+- `update()` recibe **dos cosas**: los datos del formulario (`$request`) y la actividad de la URL (`$activity`).
+- `$activity->update($validated)` hace un `UPDATE` **solo** de los campos validados.
+- `destroy()` redirige al **listado**: el detalle ya no existe.
+
+### 7.5. Un formulario, dos usos: `_form.blade.php`
+
+El formulario de **editar** es casi igual que el de **crear**:
+
+| | Crear | Editar |
+|---|---|---|
+| `action` | `route('activities.store')` | `route('activities.update', $activity)` |
+| Método | `POST` | `POST` + `@method('PUT')` |
+| Valores iniciales | Vacíos | Los de la actividad |
+| Botón | «Publicar» | «Guardar cambios» |
+| **Los campos** | **Iguales** | **Iguales** |
+
+Sacamos los campos a una vista parcial, **`resources/views/activities/_form.blade.php`** (el guion bajo indica que no es una página completa, sino un trozo que se incluye en otras). El reto es que **el mismo** `_form` funcione tanto si hay una actividad que editar como si no.
+
+**La clave: `old()` con dos argumentos.** `old('title', $activity->title)` usa el valor antiguo si la validación falló y, si no, el segundo argumento:
+
+| Situación | `old('title')` | `$activity->title` | El campo muestra |
+|-----------|----------------|--------------------|------------------|
+| Editar, primera vez | `null` | `"Taller de Git"` | Taller de Git |
+| Editar, falla la validación | `"Tal"` | `"Taller de Git"` | Tal (lo que escribió) |
+| Crear, primera vez | `null` | `null` | (vacío) |
+| Crear, falla la validación | `"Tal"` | `null` | Tal |
+
+**El truco para crear:** `create()` pasa una actividad **nueva y vacía**, sin guardar. Así `$activity` existe siempre en `_form` y, al crear, sus campos valen `null`:
+
+```php
+public function create(): View
+{
+    return view('activities.create', [
+        'activity' => new Activity,   // actividad vacía y sin guardar
+        'categories' => Category::orderBy('name')->get(),
+    ]);
+}
+```
+
+Crea `resources/views/activities/_form.blade.php`:
+
+```blade
+@csrf
+
+<label for="title">Título</label>
+<input id="title" name="title" value="{{ old('title', $activity->title) }}"
+    @error('title') aria-invalid="true" @enderror>
+@error('title')
+    <small class="field-error">{{ $message }}</small>
+@enderror
+
+<label for="description">Descripción</label>
+<textarea id="description" name="description" rows="4"
+    @error('description') aria-invalid="true" @enderror>{{ old('description', $activity->description) }}</textarea>
+@error('description')
+    <small class="field-error">{{ $message }}</small>
+@enderror
+
+<label for="location">Lugar</label>
+<input id="location" name="location" value="{{ old('location', $activity->location) }}"
+    @error('location') aria-invalid="true" @enderror>
+@error('location')
+    <small class="field-error">{{ $message }}</small>
+@enderror
+
+<div class="grid">
+    <div>
+        <label for="starts_at">Fecha</label>
+        <input type="datetime-local" id="starts_at" name="starts_at"
+            value="{{ old('starts_at', $activity->starts_at?->format('Y-m-d\TH:i')) }}"
+            @error('starts_at') aria-invalid="true" @enderror>
+        @error('starts_at')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+    </div>
+
+    <div>
+        <label for="capacity">Plazas</label>
+        <input type="number" id="capacity" name="capacity" min="1" max="500"
+            value="{{ old('capacity', $activity->capacity) }}"
+            @error('capacity') aria-invalid="true" @enderror>
+        @error('capacity')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+    </div>
+</div>
+
+<label for="category_id">Categoría</label>
+<select id="category_id" name="category_id"
+    @error('category_id') aria-invalid="true" @enderror>
+    <option value="">Elige una categoría…</option>
+    @foreach ($categories as $category)
+        <option value="{{ $category->id }}" @selected(old('category_id', $activity->category_id) == $category->id)>
+            {{ $category->name }}
+        </option>
+    @endforeach
+</select>
+@error('category_id')
+    <small class="field-error">{{ $message }}</small>
+@enderror
+```
+
+**La fecha** necesita un cuidado especial:
+
+- `starts_at` es una fecha Carbon (*cast*, sesión 4) que se escribe `2026-12-02 16:00:00`, pero `<input type="datetime-local">` **solo acepta** `2026-12-02T16:00`. Por eso `format('Y-m-d\TH:i')`: fecha, una `T` literal (la `\` evita que se interprete como formato) y hora.
+- `?->` (operador *nullsafe*): en una actividad **nueva** `starts_at` es `null` y `->format()` daría el error *«Call to a member function format() on null»*. `?->` devuelve `null` sin llamar a `format()`.
+
+`@include` comparte con el parcial **todas las variables** de la vista que lo incluye (`$activity`, `$categories`, `$errors`…). Las dos páginas quedan así:
+
+**`activities/create.blade.php`**
+
+```blade
+<x-layout title="Nueva actividad">
+    <h1>Nueva actividad</h1>
+
+    <form method="POST" action="{{ route('activities.store') }}" novalidate>
+        @include('activities._form')
+
+        <button type="submit">Publicar</button>
+    </form>
+</x-layout>
+```
+
+**`activities/edit.blade.php`** (nueva)
+
+```blade
+<x-layout :title="'Editar: ' . $activity->title">
+    <p><a href="{{ route('activities.show', $activity) }}">← Volver a la actividad</a></p>
+
+    <h1>Editar actividad</h1>
+
+    <form method="POST" action="{{ route('activities.update', $activity) }}" novalidate>
+        @method('PUT')
+        @include('activities._form')
+
+        <button type="submit">Guardar cambios</button>
+    </form>
+</x-layout>
+```
+
+### 7.6. Botones Editar y Borrar en el detalle
+
+En `activities/show.blade.php`, después del `</article>`:
+
+```blade
+<div class="actions">
+    {{-- Editar es un enlace: solo MUESTRA un formulario (GET) --}}
+    <a href="{{ route('activities.edit', $activity) }}" role="button" class="secondary">Editar</a>
+
+    {{-- Borrar MODIFICA datos: formulario con @csrf y @method('DELETE'), nunca un enlace --}}
+    <form method="POST" action="{{ route('activities.destroy', $activity) }}"
+        onsubmit="return confirm('¿Seguro que quieres borrar esta actividad?')">
+        @csrf
+        @method('DELETE')
+        <button type="submit" class="contrast">Borrar</button>
+    </form>
+</div>
+```
+
+- `role="button"` hace que Pico.css pinte el enlace como un botón.
+- `confirm()` muestra «Aceptar / Cancelar» con JavaScript. Si se cancela, `return false` **detiene el envío**. Es **comodidad, no seguridad**: cualquiera puede enviar el formulario sin pasar por ella.
+
+⭐ **Extra:** un enlace *Editar* en cada tarjeta del listado. El componente `<x-activity-card>` tiene un `{{ $slot }}`, así que en `activities/index.blade.php`:
+
+```blade
+<x-activity-card :activity="$activity">
+    <footer><a href="{{ route('activities.edit', $activity) }}">Editar</a></footer>
+</x-activity-card>
+```
+
+Estilos para alinear los botones (al final de `public/css/app.css`):
+
+```css
+/* Botones Editar / Borrar en el detalle (sesión 7) */
+.actions {
+    display: flex;
+    gap: var(--pico-spacing);
+    align-items: center;
+    margin-bottom: var(--pico-spacing);
+}
+
+.actions form {
+    margin: 0;
+}
+
+.actions button,
+.actions [role="button"] {
+    margin: 0;
+}
+```
+
+### 7.7. `Route::resource`: 7 rutas en una línea
+
+En `routes/web.php`, **sustituye** las rutas sueltas de actividades (`index`, `create`, `store`, `show`) por:
+
+```php
+Route::resource('activities', ActivityController::class);
+```
+
+- Crea las **7 rutas** con los **mismos nombres** de siempre: `route('activities.show', …)` sigue funcionando.
+- El parámetro va **en singular**: `{activity}` → `Activity $activity` en el controlador (*binding*).
+- Pone `/create` **antes** que `/{activity}`: ya no hay que preocuparse del orden.
+
+Compruébalo:
+
+```bash
+php artisan route:list --name=activities
+```
+
+Si un recurso **no necesita** las 7 acciones, se limitan:
+
+```php
+Route::resource('photos', PhotoController::class)->only(['index', 'show']);   // solo estas
+Route::resource('photos', PhotoController::class)->except(['destroy']);       // todas menos esta
+```
+
+Para un recurso nuevo, Artisan genera el controlador con los 7 métodos vacíos y el modelo ya tipado:
+
+```bash
+php artisan make:controller PhotoController --resource --model=Photo
+```
+
+### 7.8. *Form Requests*: validar sin repetir reglas
+
+Ahora `store()` y `update()` tienen **las mismas reglas copiadas**. Problemas:
+
+- 📋 **Código duplicado**: si el título pasa a `max:150`, ¿te acordarás de cambiarlo en los dos sitios?
+- 🧱 **Controlador sobrecargado**: la mitad de cada método son reglas, no lo que hace la acción.
+
+La solución es llevar la validación a **su propia clase**, una ***Form Request***:
+
+```bash
+php artisan make:request StoreActivityRequest
+# → app/Http/Requests/StoreActivityRequest.php
+```
+
+```php
+<?php
+
+namespace App\Http\Requests;
+
+use Illuminate\Contracts\Validation\ValidationRule;
+use Illuminate\Foundation\Http\FormRequest;
+
+class StoreActivityRequest extends FormRequest
+{
+    /**
+     * ¿Puede este usuario hacer esta petición? De momento, todo el mundo (sesión 9).
+     */
+    public function authorize(): bool
+    {
+        return true;   // ⚠️ make:request genera "return false" → todo daría 403
+    }
+
+    /**
+     * @return array<string, ValidationRule|array<mixed>|string>
+     */
+    public function rules(): array
+    {
+        return [
+            'title' => ['required', 'string', 'min:5', 'max:120'],
+            'description' => ['required', 'string', 'min:20'],
+            'location' => ['required', 'string', 'max:120'],
+            'starts_at' => ['required', 'date', 'after:now'],
+            'capacity' => ['required', 'integer', 'min:1', 'max:500'],
+            'category_id' => ['required', 'integer', 'exists:categories,id'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'starts_at.after' => 'La actividad tiene que programarse en el futuro.',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function attributes(): array
+    {
+        return [
+            'title' => 'título',
+            'description' => 'descripción',
+            'location' => 'lugar',
+            'starts_at' => 'fecha de inicio',
+            'capacity' => 'plazas',
+            'category_id' => 'categoría',
+        ];
+    }
+}
+```
+
+- **`authorize()`**: ¿puede **este usuario** hacer esto? De momento, todo el mundo: `true`.
+- **`rules()`**: las **mismas reglas** que pasábamos a `validate()`.
+- **`messages()`** y **`attributes()`** (opcionales): lo que antes iba en el 2.º y 3.er argumento de `validate()`.
+
+Para editar, **heredamos** (POO pura: heredar y redefinir solo lo que cambia):
+
+```bash
+php artisan make:request UpdateActivityRequest
+```
+
+```php
+<?php
+
+namespace App\Http\Requests;
+
+class UpdateActivityRequest extends StoreActivityRequest
+{
+    // De momento, idéntica: hereda authorize(), rules(), messages() y attributes().
+}
+```
+
+> ❓ **Si es idéntica, ¿para qué otra clase?** Porque crear y editar **van a dejar de ser iguales**: en la sesión 9, solo quien organiza la actividad podrá editarla (`authorize()`). Con dos clases, cada cambio va a su sitio.
+
+**El controlador, limpio.** Solo cambia el **tipo del parámetro**:
+
+```php
+use App\Http\Requests\StoreActivityRequest;
+use App\Http\Requests\UpdateActivityRequest;
+
+public function store(StoreActivityRequest $request): RedirectResponse
+{
+    // ⚠️ Provisional: hasta la sesión 8 (autenticación) organiza el usuario demo
+    $organizer = User::where('email', 'demo@activate.test')->firstOrFail();
+
+    $activity = $organizer->organizedActivities()->create($request->validated());
+
+    return redirect()->route('activities.show', $activity)
+        ->with('success', 'Actividad publicada.');
+}
+
+public function update(UpdateActivityRequest $request, Activity $activity): RedirectResponse
+{
+    $activity->update($request->validated());
+
+    return redirect()->route('activities.show', $activity)
+        ->with('success', 'Actividad actualizada.');
+}
+```
+
+**¿Quién valida, si nadie llama a `rules()`?** Laravel, al ver el tipo del parámetro:
+
+```
+Se envía el formulario
+   → Laravel ve el tipo StoreActivityRequest y crea el objeto
+   → ¿authorize()?  false → 403 Forbidden
+   → ¿cumple rules()?  no → vuelve al formulario con errores y old()
+   → sí → ahora sí se ejecuta store($request)
+```
+
+- `$request->validated()` devuelve los campos validados (lo mismo que devolvía `validate()`).
+- Una *Form Request* **es** un `Request` (lo hereda): `$request->input()`, `$request->query()`… siguen funcionando.
+- Las vistas (`@error`, `old()`) **no cambian**.
+
+### 7.9. Reto: gestión de los mensajes de contacto
+
+Una sección **`/contact-messages`** para leer los mensajes del formulario de contacto, con **`Route::resource`** limitado a 4 acciones:
+
+1. **Listado** (`index`) paginado, del más reciente al más antiguo, con el aviso **«Tienes 3 mensajes sin leer»** y un filtro *Solo no leídos* (`?unread=1`).
+2. **Detalle** (`show`).
+3. **Marcar como leído / no leído** (`update`): un botón que envía **PATCH** y guarda la fecha en una columna nueva `read_at`.
+4. **Borrar** (`destroy`) con confirmación.
+
+**Migración nueva** para añadir la columna (de nuevo: no se edita la migración que creó la tabla):
+
+```bash
+php artisan make:migration add_read_at_to_contact_messages_table
+```
+
+```php
+public function up(): void
+{
+    Schema::table('contact_messages', function (Blueprint $table) {
+        $table->timestamp('read_at')->nullable()->after('message');   // null = sin leer
+    });
+}
+
+public function down(): void
+{
+    Schema::table('contact_messages', function (Blueprint $table) {
+        $table->dropColumn('read_at');
+    });
+}
+```
+
+**Modelo** `ContactMessage`: *cast* a fecha, un ***scope*** para los no leídos y un método de ayuda. Añade también `HasFactory` (crearemos una *factory* para el seeder y los tests):
+
+```php
+use Database\Factories\ContactMessageFactory;
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+
+/**
+ * read_at está en Fillable porque su valor lo construimos nosotros (now() o null),
+ * nunca viene directamente de lo que envía el usuario.
+ */
+#[Fillable(['name', 'email', 'subject', 'message', 'read_at'])]
+class ContactMessage extends Model
+{
+    /** @use HasFactory<ContactMessageFactory> */
+    use HasFactory;
+
+    public const SUBJECTS = [ /* … igual que antes … */ ];
+
+    protected function casts(): array
+    {
+        return [
+            'read_at' => 'datetime',
+        ];
+    }
+
+    /**
+     * Mensajes sin leer: ContactMessage::unread()->count().
+     */
+    #[Scope]
+    protected function unread(Builder $query): void
+    {
+        $query->whereNull('read_at');
+    }
+
+    public function isRead(): bool
+    {
+        return $this->read_at !== null;
+    }
+}
+```
+
+> Un ***query scope*** es un trozo de consulta con nombre. Con el atributo `#[Scope]`, el método protegido `unread()` se usa como si fuera parte de la consulta: `ContactMessage::unread()->count()` equivale a `ContactMessage::whereNull('read_at')->count()`. (En tutoriales anteriores a Laravel 12 verás `public function scopeUnread($query)`; funciona igual.)
+
+**Factory** (`php artisan make:factory ContactMessageFactory --model=ContactMessage`):
+
+```php
+public function definition(): array
+{
+    return [
+        'name' => fake()->name(),
+        'email' => fake()->safeEmail(),
+        'subject' => fake()->randomElement(array_keys(ContactMessage::SUBJECTS)),
+        'message' => fake()->paragraph(),
+        'read_at' => null,
+    ];
+}
+
+/**
+ * State: mensaje ya leído.
+ */
+public function read(): static
+{
+    return $this->state(fn () => [
+        'read_at' => fake()->dateTimeBetween('-1 week'),
+    ]);
+}
+```
+
+Y al final del `run()` de `DatabaseSeeder` (con `use App\Models\ContactMessage;`):
+
+```php
+// 7. Mensajes de contacto, unos leídos y otros no (sesión 7)
+ContactMessage::factory(5)->create();
+ContactMessage::factory(3)->read()->create();
+```
+
+**Rutas**:
+
+```php
+use App\Http\Controllers\ContactMessageController;
+
+Route::resource('contact-messages', ContactMessageController::class)
+    ->only(['index', 'show', 'update', 'destroy']);
+```
+
+`route:list --name=contact-messages` muestra **5 rutas para 4 acciones** (PUT y PATCH van ambas a `update`).
+
+> ⚠️ **La trampa del nombre del parámetro.** `route:list` muestra `contact-messages/{contact_message}`: el parámetro va en singular y con guion bajo. Para que funcione el *binding*, la variable del controlador **debe llamarse `$contactMessage`** (Laravel traduce *snake_case* ↔ *camelCase*). Si la llamas `$message`, no hay *binding*: llega un modelo **vacío**, sin id, y nada funciona.
+
+**Controlador** (`php artisan make:controller ContactMessageController --resource --model=ContactMessage`, y borra los métodos que no se usan):
+
+```php
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\ContactMessage;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\View\View;
+
+class ContactMessageController extends Controller
+{
+    public function index(Request $request): View
+    {
+        $messages = ContactMessage::query()
+            ->when($request->boolean('unread'), fn ($query) => $query->unread())
+            ->latest()                // ORDER BY created_at DESC
+            ->paginate(15)
+            ->withQueryString();      // mantiene ?unread=1 al cambiar de página
+
+        return view('contact-messages.index', [
+            'messages' => $messages,
+            'unreadCount' => ContactMessage::unread()->count(),
+        ]);
+    }
+
+    public function show(ContactMessage $contactMessage): View
+    {
+        return view('contact-messages.show', ['message' => $contactMessage]);
+    }
+
+    /**
+     * Conmutador leído ↔ no leído (PATCH: solo cambia un campo).
+     */
+    public function update(ContactMessage $contactMessage): RedirectResponse
+    {
+        $contactMessage->update([
+            'read_at' => $contactMessage->isRead() ? null : now(),
+        ]);
+
+        return back()->with('success', 'Mensaje actualizado.');
+    }
+
+    public function destroy(ContactMessage $contactMessage): RedirectResponse
+    {
+        $contactMessage->delete();
+
+        return redirect()->route('contact-messages.index')
+            ->with('success', 'Mensaje eliminado.');
+    }
+}
+```
+
+- `when($condición, $callback)` ejecuta el *callback* **solo si la condición es verdadera**. Sustituye a un `if ($request->boolean('unread')) { $query->unread(); }`.
+- `$request->boolean('unread')` convierte `"1"`, `"true"`, `"on"`… en `true`.
+- `back()` redirige a la página desde la que se envió el formulario.
+
+**Vistas.** `resources/views/contact-messages/index.blade.php`:
+
+```blade
+<x-layout title="Mensajes de contacto">
+    <h1>Mensajes de contacto</h1>
+
+    <p>
+        @if ($unreadCount === 0)
+            No tienes mensajes sin leer. 🎉
+        @else
+            Tienes <strong>{{ $unreadCount }}</strong> {{ $unreadCount === 1 ? 'mensaje' : 'mensajes' }} sin leer.
+        @endif
+    </p>
+
+    <p>
+        @if (request()->boolean('unread'))
+            <a href="{{ route('contact-messages.index') }}">Ver todos</a>
+        @else
+            <a href="{{ route('contact-messages.index', ['unread' => 1]) }}">Solo no leídos</a>
+        @endif
+    </p>
+
+    @if ($messages->isEmpty())
+        <p>No hay mensajes.</p>
+    @else
+        <table>
+            <thead>
+                <tr><th>De</th><th>Asunto</th><th>Recibido</th><th>Estado</th></tr>
+            </thead>
+            <tbody>
+                @foreach ($messages as $message)
+                    <tr @class(['unread' => ! $message->isRead()])>
+                        <td><a href="{{ route('contact-messages.show', $message) }}">{{ $message->name }}</a></td>
+                        <td>{{ \App\Models\ContactMessage::SUBJECTS[$message->subject] ?? $message->subject }}</td>
+                        <td>{{ $message->created_at->diffForHumans() }}</td>
+                        <td>
+                            @if ($message->isRead())
+                                Leído {{ $message->read_at->diffForHumans() }}
+                            @else
+                                Sin leer
+                            @endif
+                        </td>
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+
+        {{ $messages->links() }}
+    @endif
+</x-layout>
+```
+
+> `@class([...])` escribe el atributo `class` con las clases cuya condición sea verdadera. Añade en `app.css`: `.unread { font-weight: bold; }`.
+
+`resources/views/contact-messages/show.blade.php`:
+
+```blade
+<x-layout :title="'Mensaje de ' . $message->name">
+    <p><a href="{{ route('contact-messages.index') }}">← Volver a los mensajes</a></p>
+
+    <h1>Mensaje de {{ $message->name }}</h1>
+
+    <article>
+        <ul>
+            <li><strong>Correo:</strong> <a href="mailto:{{ $message->email }}">{{ $message->email }}</a></li>
+            <li><strong>Asunto:</strong> {{ \App\Models\ContactMessage::SUBJECTS[$message->subject] ?? $message->subject }}</li>
+            <li><strong>Recibido:</strong> {{ $message->created_at->translatedFormat('j \d\e F \d\e Y, H:i') }}</li>
+            <li>
+                <strong>Estado:</strong>
+                @if ($message->isRead())
+                    Leído {{ $message->read_at->diffForHumans() }}
+                @else
+                    Sin leer
+                @endif
+            </li>
+        </ul>
+
+        <p style="white-space: pre-line">{{ $message->message }}</p>
+    </article>
+
+    <div class="actions">
+        {{-- PATCH: solo cambiamos un campo (read_at) --}}
+        <form method="POST" action="{{ route('contact-messages.update', $message) }}">
+            @csrf
+            @method('PATCH')
+            <button type="submit" class="secondary">
+                {{ $message->isRead() ? 'Marcar como no leído' : 'Marcar como leído' }}
+            </button>
+        </form>
+
+        <form method="POST" action="{{ route('contact-messages.destroy', $message) }}"
+            onsubmit="return confirm('¿Seguro que quieres borrar este mensaje?')">
+            @csrf
+            @method('DELETE')
+            <button type="submit" class="contrast">Borrar</button>
+        </form>
+    </div>
+</x-layout>
+```
+
+Por último, un enlace **Mensajes** en el menú (`request()->routeIs('contact-messages.*')`) y:
+
+```bash
+php artisan migrate:fresh --seed
+```
+
+> ⚠️ De momento **cualquiera** puede editar o borrar cualquier actividad y leer los mensajes. Lo arreglamos en las sesiones 8 (login) y 9 (autorización).
+
+### 7.10. Tests
+
+`tests/Feature/ActivityCrudTest.php` y `tests/Feature/ContactMessageManagementTest.php` usan los verbos nuevos:
+
+```php
+$this->put(route('activities.update', $activity), $datos);     // como un formulario con @method('PUT')
+$this->delete(route('activities.destroy', $activity));
+$this->patch(route('contact-messages.update', $message));
+
+$this->assertModelMissing($activity);   // ya no está en la BD
+```
+
+```bash
+php artisan test
+```
+
+### ✅ Comprueba la sesión 7
+
+- `php artisan route:list --name=activities` → 7 acciones; `--name=contact-messages` → 4 acciones (5 rutas).
+- Edita una actividad: el formulario aparece **relleno**, incluida la fecha y la categoría.
+- Edita poniendo un título de 3 letras: vuelve con el error y **conserva lo escrito**.
+- Guarda sin cambiar nada: *«Actividad actualizada.»*
+- Pulsa *Borrar* y **cancela** el `confirm()`: no pasa nada. Bórrala de verdad: vuelves al listado con *«Actividad eliminada.»* y sus inscripciones desaparecen de `activity_user`.
+- **Experimentos** (provoca los errores típicos y vuelve a dejarlo bien):
+  - Quita `@method('PUT')` de `edit.blade.php` → *The POST method is not supported for route activities/5*.
+  - Quita el `?->` de la fecha y abre `/activities/create` → *Call to a member function format() on null*.
+  - Pon `return false` en `authorize()` → **403 · This action is unauthorized**.
+- `/contact-messages`: los no leídos en negrita; *Marcar como leído* muestra *«Leído hace 1 segundo»*.
+
+Compara: `git diff sesion-06 sesion-07`.
+
+---
+
+## A. Chuleta de comandos
 
 ```bash
 # Servidor
@@ -1667,6 +2899,9 @@ php artisan make:model Nombre -m        # modelo + migración
 php artisan make:migration create_x_table
 php artisan make:factory NombreFactory --model=Nombre
 php artisan make:seeder NombreSeeder
+php artisan make:controller NombreController --resource --model=Nombre   # los 7 métodos de un recurso
+php artisan make:request StoreNombreRequest                              # Form Request
+php artisan make:migration add_campo_to_tabla_table                      # modificar una tabla existente
 
 # Base de datos
 php artisan db:show                     # conexión, versión de MySQL y tablas
@@ -1680,6 +2915,7 @@ php artisan tinker
 
 # Información y depuración
 php artisan route:list --except-vendor
+php artisan route:list --name=activities   # solo las rutas cuyo nombre contiene "activities"
 php artisan optimize:clear              # limpia cachés (config, rutas, vistas)
 
 # Tests
@@ -1688,7 +2924,7 @@ php artisan test
 
 ---
 
-## 7. Problemas frecuentes
+## B. Problemas frecuentes
 
 | Síntoma | Causa probable / solución |
 |---------|---------------------------|
@@ -1707,10 +2943,21 @@ php artisan test
 | `could not find driver` | Falta la extensión `pdo_mysql` (o `pdo_sqlite` al pasar los tests). Actívala en el `php.ini`. |
 | Las tablas no cambian en HeidiSQL/phpMyAdmin | Pulsa *Actualizar* (F5): no se refrescan solas. |
 | Un cambio en `.env` o en rutas no se aplica | `php artisan optimize:clear` y reinicia `php artisan serve`. |
+| **419 Page Expired** al enviar un formulario | Falta `@csrf` dentro del `<form>` (también en los de borrar). |
+| `/activities/create` da **404** | La ruta `/activities/{activity}` está antes que `/activities/create`. Con `Route::resource` no pasa. |
+| Los errores de validación salen en inglés | Falta `php artisan lang:add es` o `APP_LOCALE=es`. |
+| Tras un error de validación se pierde lo escrito | Falta `old('campo')` en el `value` (o entre `<textarea>` y `</textarea>`). |
+| `The POST method is not supported for route activities/5` | Falta `@method('PUT')` o `@method('DELETE')` en el formulario. |
+| **403** · *This action is unauthorized* | `authorize()` de la *Form Request* devuelve `false`. |
+| Al editar, la fecha aparece vacía | Falta `->format('Y-m-d\TH:i')`: `datetime-local` no acepta otro formato. |
+| `Call to a member function format() on null` en `create` | Usa `?->format(...)`: en una actividad nueva `starts_at` es `null`. |
+| `Undefined variable $activity` en `create` | Pasa `'activity' => new Activity` desde `create()`. |
+| `Integrity constraint violation` al borrar una actividad | La clave foránea de `activity_user` es `restrictOnDelete()`. Ver [7.3](#73-las-inscripciones-se-borran-con-la-actividad). |
+| En `ContactMessageController` llega un modelo vacío | La variable debe llamarse `$contactMessage` (parámetro `{contact_message}`). |
 
 ---
 
-## 8. Glosario
+## C. Glosario
 
 - **Ruta**: asociación entre una URL + método HTTP y el código que la atiende.
 - **Controlador**: clase que recibe la petición, obtiene los datos y devuelve una respuesta (normalmente una vista).
@@ -1729,6 +2976,16 @@ php artisan test
 - **Tabla pivote**: tabla intermedia de una relación N:M (`activity_user`).
 - **N+1**: hacer una consulta extra por cada elemento de una lista.
 - **Eager loading**: cargar las relaciones por adelantado con `with()` / `load()`.
+- **CSRF**: ataque en el que otra web envía un formulario a la nuestra en nombre del usuario. `@csrf` lo impide.
+- **Validación**: comprobar en el servidor que los datos recibidos cumplen unas reglas antes de usarlos.
+- **Mensaje flash**: dato guardado en la sesión que solo dura hasta la siguiente petición (`->with('success', …)`).
+- **POST/Redirect/GET**: tras procesar un formulario se redirige, para que F5 no lo reenvíe.
+- **CRUD**: *Create, Read, Update, Delete*; las cuatro operaciones básicas sobre un recurso.
+- **REST**: convención en la que la URL indica el recurso y el verbo HTTP la operación.
+- **Method spoofing**: enviar PUT/PATCH/DELETE desde HTML con un POST y un campo oculto `_method`.
+- **Controlador de recurso**: controlador con las 7 acciones estándar (`index`, `create`, `store`, `show`, `edit`, `update`, `destroy`).
+- **Form Request**: clase que agrupa la autorización y las reglas de validación de una petición.
+- **Query scope**: trozo de consulta con nombre definido en el modelo (`ContactMessage::unread()`).
 
 ---
 

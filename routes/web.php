@@ -3,6 +3,7 @@
 use App\Http\Controllers\ActivityController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\ContactController;
+use App\Http\Controllers\ContactMessageController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Route;
@@ -15,20 +16,9 @@ Route::view('/about', 'about')->name('about');
 
 Route::permanentRedirect('/actividades', '/activities');
 
-Route::get('/activities', [ActivityController::class, 'index'])
-    ->name('activities.index');
-
-Route::get('/actividades', fn () => redirect()->route('activities.index', status: 301));
-
-// create va ANTES que /{activity}: si no, "create" se interpretaría como un id → 404
-Route::get('/activities/create', [ActivityController::class, 'create'])
-    ->name('activities.create');
-
-Route::post('/activities', [ActivityController::class, 'store'])
-    ->name('activities.store');
-
-Route::get('/activities/{activity}', [ActivityController::class, 'show'])
-    ->name('activities.show');
+// Las 7 rutas del recurso (index, create, store, show, edit, update, destroy) en una línea.
+// Laravel pone /activities/create antes que /activities/{activity}.
+Route::resource('activities', ActivityController::class);
 
 Route::get('/categories/{category:slug}', [CategoryController::class, 'show'])
     ->name('categories.show');
@@ -42,11 +32,6 @@ Route::get('/contact', [ContactController::class, 'create'])
 Route::post('/contact', [ContactController::class, 'store'])
     ->name('contact.store');
 
-/*
-Route::controller(ActivityController::class)
-->prefix('activities')
-->name('activities.')
-->group(function () {
-    Route::get('/', 'index')->name('index');
-    Route::get('/{id}', 'show')->whereNumber('id')->name('show');
-});*/
+// Reto de la sesión 7: gestión de los mensajes de contacto (4 acciones, 5 rutas: PUT y PATCH van a update)
+Route::resource('contact-messages', ContactMessageController::class)
+    ->only(['index', 'show', 'update', 'destroy']);

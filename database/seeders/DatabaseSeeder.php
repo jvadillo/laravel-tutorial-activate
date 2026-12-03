@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Models\Activity;
 use App\Models\Category;
+use App\Models\ContactMessage;
 use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
@@ -72,5 +73,9 @@ class DatabaseSeeder extends Seeder
 
         // 6. Categoría sin actividades (para ver el estado vacío)
         Category::create(['name' => 'Cultura', 'slug' => 'cultura']);
+
+        // 7. Mensajes de contacto, unos leídos y otros no (sesión 7)
+        ContactMessage::factory(5)->create();
+        ContactMessage::factory(3)->read()->create();
     }
 }
