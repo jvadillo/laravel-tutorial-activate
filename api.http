@@ -1,0 +1,66 @@
+###############################################################################
+# API de Actívate (sesión 12)
+#
+# Con la extensión «REST Client» de VS Code: pulsa «Send Request» encima de
+# cada petición. Con Laragon la URL es http://activate.test; con
+# php artisan serve, cámbiala por http://localhost:8000.
+###############################################################################
+
+@base = http://activate.test/api
+@v1 = {{base}}/v1
+
+### Ping: la primera ruta JSON
+GET {{base}}/ping
+Accept: application/json
+
+### Algo que no existe → 404 con un "message" en JSON
+GET {{base}}/no-existe
+Accept: application/json
+
+### Listado de actividades (paginado: data, links y meta)
+GET {{v1}}/activities
+Accept: application/json
+
+### Página 2
+GET {{v1}}/activities?page=2
+Accept: application/json
+
+### Detalle de una actividad (el organizador sale SIN email)
+GET {{v1}}/activities/1
+Accept: application/json
+
+### Una actividad que no existe → 404
+GET {{v1}}/activities/99999
+Accept: application/json
+
+### Búsqueda por texto
+GET {{v1}}/activities?search=git
+Accept: application/json
+
+### Talleres que hablen de Git, 5 por página (links.next conserva los filtros)
+GET {{v1}}/activities?search=git&category=taller&per_page=5
+Accept: application/json
+
+### per_page desorbitado → se limita a 50 (mira meta.per_page)
+GET {{v1}}/activities?per_page=1000
+Accept: application/json
+
+### ⭐ Extra: actividades entre dos fechas
+GET {{v1}}/activities?from=2026-12-01&to=2027-01-31
+Accept: application/json
+
+### ⭐ Extra: fecha inválida → 422 con los errores en JSON
+GET {{v1}}/activities?from=31-12-2026
+Accept: application/json
+
+### Categorías, con su número de actividades
+GET {{v1}}/categories
+Accept: application/json
+
+### Reto: actividades futuras de una categoría (= /activities?category=taller)
+GET {{v1}}/categories/taller/activities
+Accept: application/json
+
+### Reto: una categoría que no existe → 404
+GET {{v1}}/categories/no-existe/activities
+Accept: application/json

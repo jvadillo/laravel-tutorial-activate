@@ -12,7 +12,7 @@ class CategoryController extends Controller
         $activities = $category->activities()
             ->with(['category', 'organizer'])
             ->withCount('attendees')
-            ->where('starts_at', '>=', now())
+            ->upcoming()
             ->orderBy('starts_at')
             ->get();
 

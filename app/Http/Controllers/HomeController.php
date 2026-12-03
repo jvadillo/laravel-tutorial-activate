@@ -11,7 +11,7 @@ class HomeController extends Controller
     {
         $activities = Activity::with(['category', 'organizer'])
             ->withCount('attendees')
-            ->where('starts_at', '>=', now())
+            ->upcoming()
             ->orderBy('starts_at')
             ->take(3)
             ->get();

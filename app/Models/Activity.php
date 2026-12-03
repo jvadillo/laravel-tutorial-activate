@@ -4,6 +4,8 @@ namespace App\Models;
 
 use Database\Factories\ActivityFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -20,6 +22,30 @@ class Activity extends Model
         return [
             'starts_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Actividades futuras: Activity::upcoming(), $category->activities()->upcoming()…
+     */
+    #[Scope]
+    protected function upcoming(Builder $query): void
+    {
+        $query->where('starts_at', '>=', now());
+    }
+
+    /**
+     * Busca un texto en el título o la descripción.
+     *
+     * El where(function …) genera los paréntesis: sin él, el OR se saltaría las demás
+     * condiciones (… AND title LIKE ? OR description LIKE ? traería actividades pasadas).
+     */
+    #[Scope]
+    protected function search(Builder $query, string $term): void
+    {
+        $query->where(function (Builder $query) use ($term) {
+            $query->where('title', 'like', "%{$term}%")
+                ->orWhere('description', 'like', "%{$term}%");
+        });
     }
 
     public function category(): BelongsTo

@@ -2,7 +2,7 @@
 
 **Actívate** es una aplicación web para consultar las actividades de un centro educativo (talleres, charlas, excursiones, deporte…), ver quién las organiza y quién se ha apuntado.
 
-Este README es un **tutorial guiado** para que alguien que **nunca ha usado Laravel** construya la aplicación desde cero y llegue al mismo resultado que el último tag del repositorio (`sesion-09`).
+Este README es un **tutorial guiado** para que alguien que **nunca ha usado Laravel** construya la aplicación desde cero y llegue al mismo resultado que el último tag del repositorio (`sesion-12`).
 
 > Tecnologías: **Laravel 13**, **PHP 8.3+**, **MySQL**, **Blade** y **Pico.css**.
 
@@ -20,6 +20,7 @@ Este README es un **tutorial guiado** para que alguien que **nunca ha usado Lara
 7. [Sesión 7 → tag `sesion-07`: CRUD completo](#7-sesión-7--tag-sesion-07-crud-completo)
 8. [Sesión 8 → tag `sesion-08`: autenticación](#8-sesión-8--tag-sesion-08-autenticación)
 9. [Sesión 9 → tag `sesion-09`: autorización y middleware](#9-sesión-9--tag-sesion-09-autorización-y-middleware)
+10. [Sesión 12 → tag `sesion-12`: API REST](#10-sesión-12--tag-sesion-12-api-rest)
 
 Anexos:
 
@@ -42,6 +43,7 @@ Cada **tag** de Git es una "foto" del proyecto al final de una sesión:
 | `sesion-07` | **CRUD completo**: editar y borrar, `Route::resource`, formulario compartido, **Form Requests** y gestión de los mensajes de contacto. |
 | `sesion-08` | **Autenticación**: registro, login y logout hechos a mano, middleware `auth` y `guest`, actividades del usuario de la sesión y página «Mi perfil». |
 | `sesion-09` | **Autorización**: `ActivityPolicy` (solo quien organiza edita y borra), rol `is_admin`, middleware `admin`, zona `/admin` con mensajes y CRUD de categorías. |
+| `sesion-12` | **API REST** de solo lectura en `/api/v1`: actividades y categorías en JSON con **API Resources**, filtros, paginación y `api.http`. (Las sesiones 10 y 11 aún no están en el repositorio.) |
 
 Para ver el código de cualquier sesión:
 
@@ -231,7 +233,12 @@ Esto es el patrón **MVC** (Modelo – Vista – Controlador).
 | Carpeta / archivo           | Para qué sirve |
 |-----------------------------|----------------|
 | `routes/web.php`            | Las URLs de la web. |
+| `routes/api.php`            | Las URLs de la API (empiezan por `/api`, sesión 12). |
 | `app/Http/Controllers/`     | Los controladores. |
+| `app/Http/Requests/`        | Las *Form Requests*: validación y autorización de formularios (sesión 7). |
+| `app/Http/Middleware/`      | Los middleware propios (sesión 9). |
+| `app/Http/Resources/`       | Los *API Resources*: modelo → JSON (sesión 12). |
+| `app/Policies/`             | Las *policies*: quién puede hacer qué con cada modelo (sesión 9). |
 | `app/Models/`               | Los modelos (una clase por tabla). |
 | `resources/views/`          | Las vistas Blade (`*.blade.php`). |
 | `database/migrations/`      | La estructura de las tablas, en código. |
@@ -4340,6 +4347,554 @@ Compara: `git diff sesion-08 sesion-09`.
 
 ---
 
+## 10. Sesión 12 → tag `sesion-12`: API REST
+
+> 📌 **Sesiones 10 y 11.** Este repositorio salta de `sesion-09` a `sesion-12`: las inscripciones y el contenedor de servicios (sesión 10) y la subida de ficheros (sesión 11) todavía no están en él. Por eso en esta sesión **creamos aquí** los *scopes* `upcoming()` y `search()` que la API necesita, y el JSON de las actividades **no lleva** `image_url` (el *accessor* de la imagen es de la sesión 11).
+
+**Objetivo:** hasta ahora cada petición devuelve una **página HTML** hecha con Blade. Pero una app de Vue (sesión 14) o una app móvil no quieren HTML: quieren **solo los datos**. En esta sesión abrimos una segunda «puerta» en Actívate que responde con **JSON**, usando los mismos modelos:
+
+```
+                       ┌─► routes/web.php ─► ActivityController ─► Vista Blade ─► HTML  (personas)
+Modelos + BD ◄─────────┤
+                       └─► routes/api.php ─► Api\V1\ActivityController ─► Resource ─► JSON  (programas)
+```
+
+- **Paso 1 · Primera ruta JSON**: preparar Laravel y probar con REST Client.
+- **Paso 2 · Actividades en JSON**: listado y detalle en `/api/v1/activities`.
+- **Paso 3 · API Resources**: decidir **qué datos** salen (¡sin emails!).
+- **Paso 4 · Filtros y categorías**: `?search=`, `?category=`, `?per_page=`.
+
+### 10.1. ¿Qué es una API REST?
+
+Una **API** es una puerta para **programas**, no para personas: devuelve **datos** (JSON), no páginas. Si has hecho una en PHP «a mano»:
+
+| PHP «a mano» | Laravel |
+|---|---|
+| `header('Content-Type: application/json')` + `echo json_encode($datos)` | `return $datos;` → Laravel lo convierte en JSON |
+| `$_GET['search']` | `$request->query('search')` |
+| `http_response_code(404); echo '{"error": …}'` | `abort(404)` → 404 con `{"message": …}` en JSON |
+| `SELECT … LIMIT 10 OFFSET 20` | `->paginate(10)` |
+
+En el lado del cliente ya sabes hacer `fetch('…').then(r => r.json())`. Hoy construimos **el otro lado**: el servidor que responde a ese `fetch`.
+
+Una API **REST** sigue unas convenciones que ya conoces de `Route::resource` (sesión 7):
+
+1. Las URL nombran **cosas** (recursos), en **plural**: `/activities`, `/activities/7`.
+2. El **verbo HTTP** dice qué hacer: `GET` leer · `POST` crear · `PUT` modificar · `DELETE` borrar. Nada de `/getActivities` ❌.
+3. Se responde con **JSON** y con un **código de estado** que significa algo.
+
+| Petición | Qué devuelve | ¿Cuándo? |
+|---|---|---|
+| `GET /api/v1/activities` | El listado de actividades (paginado) | **Hoy** |
+| `GET /api/v1/activities/7` | Una actividad | **Hoy** |
+| `GET /api/v1/categories` | Las categorías | **Hoy** |
+| `POST /api/v1/activities` | Crea una actividad | Sesión 13 (con *login*) |
+
+**Códigos de estado.** El **número** de la respuesta le dice al programa cliente qué ha pasado, sin leer el texto:
+
+| Código | Significa | | Código | Significa |
+|---|---|---|---|---|
+| **200** OK | Todo bien, aquí están los datos | | **201** Created | Creado (sesión 13) |
+| **404** Not Found | Eso no existe | | **204** No Content | Borrado, sin nada que devolver |
+| **422** Unprocessable | Datos no válidos (validación) | | **401** Unauthorized | No sé quién eres |
+| **500** Server Error | Un fallo en nuestro código | | **403** Forbidden | Sé quién eres, pero no puedes |
+
+Los ves en F12 → *Red*, columna *Estado*. Un 200 con un mensaje de error dentro confunde a cualquier cliente.
+
+### 10.2. Paso 1 · Preparar la API
+
+```bash
+php artisan install:api
+```
+
+- Crea **`routes/api.php`** y lo registra en `bootstrap/app.php` (`api: __DIR__.'/../routes/api.php'`). Sus rutas empiezan por **`/api`** y **no** usan sesión ni CSRF: un programa no tiene cookies ni formularios.
+- Instala **Sanctum** (`laravel/sanctum`), que usaremos en la sesión 13 para el *login* de la API, y su migración `personal_access_tokens`. Acepta ejecutar las migraciones.
+
+> ⚠️ **Si `install:api` falla con `composer-runtime-api ^2.2 … found 2.1.0`**, tu Composer es demasiado antiguo para Laravel 13 (`composer --version` debe ser 2.2 o superior). Actualízalo con `composer self-update`. Con Laragon puedes usar el que trae: `php C:\laragon\bin\composer\composer.phar require laravel/sanctum:^4.0` y después `php artisan vendor:publish --provider="Laravel\Sanctum\SanctumServiceProvider"` + `php artisan migrate`, que es lo mismo que hace `install:api`.
+
+**Los errores, también en JSON.** En `bootstrap/app.php` le decimos a Laravel que en las rutas `api/*` responda **siempre** en JSON (404, 422 de validación, 500…), aunque el cliente no lo pida:
+
+```php
+->withExceptions(function (Exceptions $exceptions): void {
+    $exceptions->shouldRenderJsonWhen(
+        fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
+    );
+})
+```
+
+(Añade `use Illuminate\Http\Request;` arriba si no está.) Nada de páginas de error en HTML: un programa no sabría leerlas.
+
+**La primera ruta.** Sustituye el contenido de `routes/api.php`:
+
+```php
+<?php
+
+use Illuminate\Support\Facades\Route;
+
+Route::get('/ping', function () {
+    return ['pong' => true, 'time' => now()];
+});
+```
+
+Visita <http://activate.test/api/ping>:
+
+```json
+{ "pong": true, "time": "2026-12-03T09:15:00.000000Z" }
+```
+
+> 💡 Si una ruta devuelve un **array** (o un modelo), Laravel lo convierte en **JSON** y pone la cabecera `Content-Type: application/json`. Sin `json_encode`.
+
+**Probar la API: REST Client.** El navegador solo hace `GET`. Para probar bien, instala la extensión **REST Client** de VS Code y crea un fichero **`api.http`** en la raíz del proyecto:
+
+```http
+@base = http://activate.test/api
+
+### Ping
+GET {{base}}/ping
+Accept: application/json
+
+### Algo que no existe
+GET {{base}}/no-existe
+Accept: application/json
+```
+
+- Encima de cada petición aparece **Send Request**.
+- `###` separa las peticiones; `@base` es una variable.
+- **`Accept: application/json`**: el cliente avisa «**quiero JSON**».
+- El fichero **se guarda en Git**: documenta la API para el resto del equipo.
+
+Desde PowerShell, con **`curl.exe`** (sin `.exe`, `curl` es otro comando de PowerShell):
+
+```powershell
+curl.exe -i -H "Accept: application/json" http://activate.test/api/ping
+```
+
+**✅ Punto de control:** `/api/ping` responde **200** con JSON; `/api/no-existe` responde **404** con un `message` en JSON. (Con `APP_DEBUG=true` el error trae también `exception`, `file` y `trace`: en producción solo sale el `message`.)
+
+### 10.3. Paso 2 · Actividades en JSON
+
+**Los *scopes* `upcoming()` y `search()`.** La condición «actividades futuras» se repite en el listado, el inicio, la categoría y el perfil, y la API también la necesita. La encapsulamos en el modelo `Activity`, igual que hicimos con `ContactMessage::unread()` en la sesión 7:
+
+```php
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Builder;
+
+/**
+ * Actividades futuras: Activity::upcoming(), $category->activities()->upcoming()…
+ */
+#[Scope]
+protected function upcoming(Builder $query): void
+{
+    $query->where('starts_at', '>=', now());
+}
+
+/**
+ * Busca un texto en el título o la descripción.
+ */
+#[Scope]
+protected function search(Builder $query, string $term): void
+{
+    $query->where(function (Builder $query) use ($term) {
+        $query->where('title', 'like', "%{$term}%")
+            ->orWhere('description', 'like', "%{$term}%");
+    });
+}
+```
+
+> ¿Por qué el `where(function …)` en `search`? Sin él, el SQL sería `WHERE starts_at >= ? AND title LIKE ? OR description LIKE ?`. Por la precedencia del `AND`, saldrían actividades **pasadas** cuya descripción coincida. Con la *closure* se generan los **paréntesis**.
+
+Y **sustituye** el `->where('starts_at', '>=', now())` de `ActivityController@index`, `HomeController`, `CategoryController` y `UserController` por `->upcoming()`.
+
+**Las rutas: `/api/v1`.** En `routes/api.php`:
+
+```php
+use App\Http\Controllers\Api\V1;
+
+Route::prefix('v1')->name('api.v1.')->group(function () {
+    Route::apiResource('activities', V1\ActivityController::class)
+        ->only(['index', 'show']);
+});
+```
+
+- **`apiResource`**: como `Route::resource`, pero **sin** `create` ni `edit` (en una API no hay formularios).
+- **`only([...])`**: hoy solo leer. Crear y borrar, en la sesión 13.
+- `use App\Http\Controllers\Api\V1;` importa el *namespace*: `V1\ActivityController` es `App\Http\Controllers\Api\V1\ActivityController`.
+
+| Petición | Método | Nombre |
+|---|---|---|
+| `GET /api/v1/activities` | `index` | `api.v1.activities.index` |
+| `GET /api/v1/activities/{activity}` | `show` | `api.v1.activities.show` |
+
+> ❓ **¿Por qué `/v1`?** Cuando la app de Vue o la móvil usen la API, cambiar el JSON **las rompería**. Si algún día hay que cambiarlo, se publica una `/v2` y la `/v1` sigue funcionando.
+
+Compruébalo con `php artisan route:list --path=api`.
+
+**El controlador, versión 1:**
+
+```bash
+php artisan make:controller Api/V1/ActivityController --api --model=Activity
+```
+
+```php
+class ActivityController extends Controller
+{
+    public function index()
+    {
+        return Activity::upcoming()->orderBy('starts_at')->paginate(10);
+    }
+
+    public function show(Activity $activity)
+    {
+        return $activity->load('organizer');
+    }
+}
+```
+
+- En su propia carpeta, **`Api/V1`**: no se mezcla con el `ActivityController` de la web.
+- `--api` genera los métodos sin `create` ni `edit`.
+- Devolvemos el **modelo tal cual** y Laravel lo convierte en JSON. ¿Funciona? Sí. ¿Es buena idea? 🤔
+
+```json
+// GET /api/v1/activities/12
+{
+  "id": 12,
+  "user_id": 3,
+  "category_id": 1,
+  "title": "Taller de Git",
+  "starts_at": "2026-12-10T15:00:00.000000Z",
+  "created_at": "2026-11-02T10:31:07.000000Z",
+  "updated_at": "2026-11-02T10:31:07.000000Z",
+  "organizer": {
+    "id": 3,
+    "name": "Lucía Navarro",
+    "email": "lucia@activate.test",
+    "is_admin": false,
+    ...
+  }
+}
+```
+
+- 😱 Sale el **email** del organizador: un dato personal a la vista de cualquiera.
+- Salen columnas internas: `user_id`, `created_at`, `is_admin`…
+- Si mañana renombras una columna en la BD, **cambia el JSON** y se rompe la app de Vue.
+- Las fechas van en el formato que elija Laravel, no tú.
+
+Necesitamos una capa que decida **qué sale** y **cómo**: un ***API Resource***.
+
+**✅ Punto de control:** el listado trae `data` con 10 actividades; `/activities/1` trae una; `/activities/99999` da **404** en JSON (lo hace el *binding*)… y **ves el email** del organizador 😬.
+
+### 10.4. Paso 3 · API Resources
+
+Un ***API Resource*** es una clase con **un método**, `toArray()`, que devuelve el array que se enviará como JSON. Lo que no pongas, **no sale**. Puedes **renombrar**, dar **formato** y añadir datos **calculados**. Ese JSON es el **contrato** con los clientes: aunque cambie la BD, el contrato se mantiene.
+
+```bash
+php artisan make:resource UserResource
+php artisan make:resource CategoryResource
+php artisan make:resource ActivityResource
+```
+
+Se crean en `app/Http/Resources/`. Dentro, **`$this`** es el modelo.
+
+**`UserResource`**: solo lo imprescindible.
+
+```php
+/**
+ * @mixin User
+ */
+class UserResource extends JsonResource
+{
+    public function toArray(Request $request): array
+    {
+        return [
+            'id' => $this->id,
+            'name' => $this->name,
+            // el email NO: es un dato personal
+        ];
+    }
+}
+```
+
+> 🧠 Publicar **solo lo necesario** es una obligación de protección de datos (RGPD): se llama **minimización**. (`@mixin User` solo sirve para que el editor autocomplete `$this->name`.)
+
+**`CategoryResource`**:
+
+```php
+public function toArray(Request $request): array
+{
+    return [
+        'id' => $this->id,
+        'name' => $this->name,
+        'slug' => $this->slug,
+        'description' => $this->description,
+        'activities_count' => $this->whenCounted('activities'),   // paso 4
+    ];
+}
+```
+
+**`ActivityResource`**:
+
+```php
+public function toArray(Request $request): array
+{
+    return [
+        'id' => $this->id,
+        'title' => $this->title,
+        'description' => $this->description,
+        'location' => $this->location,
+        'starts_at' => $this->starts_at->toIso8601String(),   // "2026-12-10T16:00:00+00:00"
+        'capacity' => $this->capacity,
+        'attendees_count' => $this->whenCounted('attendees'),
+        'available_spots' => $this->whenCounted('attendees', fn (int $count) => max(0, $this->capacity - $count)),
+        'category' => CategoryResource::make($this->whenLoaded('category')),
+        'organizer' => UserResource::make($this->whenLoaded('organizer')),   // id y name, sin email
+        'links' => [
+            'self' => route('api.v1.activities.show', $this->resource),
+            'web' => route('activities.show', $this->resource),   // la usará Vue (sesión 14)
+        ],
+    ];
+}
+```
+
+- Fechas en **ISO 8601**: JavaScript las entiende con `new Date(...)`.
+- El organizador pasa por **`UserResource`**: **sin email**.
+- `$this->resource` es el modelo original (para pasárselo a `route()`).
+
+**Usar los resources** en el controlador:
+
+```php
+use App\Http\Resources\ActivityResource;
+
+public function index(): AnonymousResourceCollection
+{
+    $activities = Activity::query()
+        ->with(['category', 'organizer'])
+        ->withCount('attendees')
+        ->upcoming()
+        ->orderBy('starts_at')
+        ->paginate(10);
+
+    return ActivityResource::collection($activities);
+}
+
+public function show(Activity $activity): ActivityResource
+{
+    $activity->load(['category', 'organizer'])->loadCount('attendees');
+
+    return ActivityResource::make($activity);
+}
+```
+
+- **`::make($activity)`** → **una** actividad. **`::collection($activities)`** → **una lista**, con la paginación incluida.
+- **`whenLoaded('category')`**: la categoría sale **solo si la cargaste** con `with()` o `load()`. Si no, la clave **no aparece**… y no se lanza ninguna consulta de más (y `preventLazyLoading` de la sesión 5 no salta).
+- **Plazas libres**: la app querrá mostrar «13 plazas libres» y la BD no tiene esa columna. `withCount('attendees')` añade `attendees_count` con **una sola consulta**; **`whenCounted`** es como `whenLoaded`, pero para los contadores. En `show`, lo mismo con **`loadCount('attendees')`**. `max(0, …)`: nunca un número negativo.
+
+**La respuesta paginada:**
+
+```json
+{
+  "data": [
+    {
+      "id": 12,
+      "title": "Taller de Git",
+      "starts_at": "2026-12-10T16:00:00+00:00",
+      "capacity": 18,
+      "attendees_count": 5,
+      "available_spots": 13,
+      "category": { "id": 1, "name": "Taller", "slug": "taller", "description": null },
+      "organizer": { "id": 3, "name": "Lucía Navarro" },
+      "links": { "self": "…/api/v1/activities/12", "web": "…/activities/12" }
+    }
+  ],
+  "links": { "first": "…?page=1", "last": "…?page=3", "prev": null, "next": "…/api/v1/activities?page=2" },
+  "meta": { "current_page": 1, "last_page": 3, "per_page": 10, "total": 24, … }
+}
+```
+
+- **`data`**: las actividades, cada una pasada por `ActivityResource`.
+- **`links`**: las URL de la página siguiente y la anterior (`null` si no hay).
+- **`meta`**: en qué página estás, cuántas hay, cuántos resultados en total. La app de Vue lo usará para los botones «Anterior / Siguiente».
+
+**✅ Punto de control:** el organizador sale **sin email**; cada actividad trae `category`, `organizer`, `available_spots` y `links`; el listado conserva `data`, `links` y `meta`.
+
+### 10.5. Paso 4 · Filtros, `per_page` y categorías
+
+**Filtros por la URL.** `GET /api/v1/activities?search=git&category=taller&per_page=5`:
+
+```php
+public function index(Request $request): AnonymousResourceCollection
+{
+    $activities = Activity::query()
+        ->with(['category', 'organizer'])
+        ->withCount('attendees')
+        ->when($request->query('search'), fn ($query, $search) => $query->search($search))
+        ->when($request->query('category'), fn ($query, $slug) => $query->whereRelation('category', 'slug', $slug))
+        ->upcoming()
+        ->orderBy('starts_at')
+        ->paginate(self::perPage($request))
+        ->withQueryString();   // los filtros siguen en links.next
+
+    return ActivityResource::collection($activities);
+}
+```
+
+- **`when($valor, $callback)`**: solo filtra si el parámetro llega (y le pasa su valor al *callback*).
+- **`whereRelation('category', 'slug', $slug)`**: filtra por una columna de la tabla relacionada (genera un `WHERE EXISTS`).
+- **`withQueryString()`**: `links.next` conserva `search=git&category=taller`.
+
+**Limitar `per_page`.** Si el cliente pide `?per_page=1000000`, el servidor cargaría **toda la tabla** en memoria. Con muchas peticiones así, se cae: es un pequeño ataque de **denegación de servicio**.
+
+```php
+/**
+ * Cuántas actividades por página: lo pide el cliente, pero siempre entre 1 y 50.
+ */
+public static function perPage(Request $request): int
+{
+    return min(max($request->integer('per_page', 10), 1), 50);
+}
+```
+
+- `$request->integer('per_page', 10)`: lo lee como número; si no llega, `10`.
+- `max(…, 1)`: como mínimo, 1. `min(…, 50)`: como máximo, 50.
+
+> 🧠 **Nunca te fíes de lo que llega en la URL.** Igual que validamos los formularios, en una API se limita todo lo que pueda pedir el cliente.
+
+**Las categorías:**
+
+```bash
+php artisan make:controller Api/V1/CategoryController
+```
+
+```php
+public function index(): AnonymousResourceCollection
+{
+    return CategoryResource::collection(
+        Category::withCount('activities')->orderBy('name')->get()   // sin paginar: son pocas
+    );
+}
+```
+
+```php
+// routes/api.php, dentro del grupo v1
+Route::get('categories', [V1\CategoryController::class, 'index'])
+    ->name('categories.index');
+```
+
+Una app puede pintar con ella el **desplegable** de categorías y usar el **`slug`** en `?category=`.
+
+**✅ Punto de control:** `?category=taller` solo trae talleres y `links.next` conserva `category=taller`; `?per_page=1000` devuelve **50** (mira `meta.per_page`); `/categories` trae cada categoría con su `activities_count`.
+
+### 10.6. Reto: las actividades de una categoría
+
+1. **`GET /api/v1/categories/{category:slug}/activities`**: las actividades **futuras** de esa categoría, paginadas y con **la misma estructura** que el listado.
+2. Una categoría que no existe → **404** en JSON.
+3. Añade las peticiones a `api.http`, también la del 404.
+
+**⭐ Extra · fechas:** filtros `from` y `to` (`YYYY-MM-DD`) en el listado. Una fecha inválida → **422**.
+
+```php
+// routes/api.php, dentro del grupo v1
+Route::get('categories/{category:slug}/activities', [V1\CategoryController::class, 'activities'])
+    ->name('categories.activities');
+```
+
+```php
+// Api\V1\CategoryController
+public function activities(Request $request, Category $category): AnonymousResourceCollection
+{
+    $activities = $category->activities()
+        ->with(['category', 'organizer'])
+        ->withCount('attendees')
+        ->upcoming()
+        ->orderBy('starts_at')
+        ->paginate(ActivityController::perPage($request))
+        ->withQueryString();
+
+    return ActivityResource::collection($activities);
+}
+```
+
+- `{category:slug}` busca la categoría por su *slug* (sesión 4); si no existe, **404** en JSON sin escribir nada.
+- Reutilizamos `perPage()` del otro controlador: por eso lo hicimos `public static`.
+
+**⭐ Extra.** Al principio de `Api\V1\ActivityController@index`:
+
+```php
+$request->validate([
+    'from' => ['nullable', 'date_format:Y-m-d'],
+    'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
+]);
+```
+
+Y dos filtros más en la consulta:
+
+```php
+->when($request->query('from'), fn ($query, $from) => $query->whereDate('starts_at', '>=', $from))
+->when($request->query('to'), fn ($query, $to) => $query->whereDate('starts_at', '<=', $to))
+```
+
+En una ruta de la API, si la validación falla Laravel **no redirige** (no hay formulario al que volver): responde **422** con los errores en JSON:
+
+```json
+{
+  "message": "El campo from debe coincidir con el formato Y-m-d.",
+  "errors": { "from": ["El campo from debe coincidir con el formato Y-m-d."] }
+}
+```
+
+**El `api.http` completo** está en la raíz del repositorio: ping, listado, detalle, 404, filtros, `per_page=1000`, fechas, 422, categorías y el reto.
+
+### 10.7. Tests
+
+`tests/Feature/Api/ActivityApiTest.php` y `tests/Feature/Api/CategoryApiTest.php` usan los métodos `*Json` de los tests, que envían `Accept: application/json`:
+
+```php
+$this->getJson(route('api.v1.activities.show', $activity))
+    ->assertOk()
+    ->assertJsonPath('data.organizer', ['id' => $organizer->id, 'name' => $organizer->name])
+    ->assertJsonPath('data.available_spots', 13)
+    ->assertJsonMissingPath('data.user_id')
+    ->assertDontSee('lucia@activate.test');   // ¡el email no sale!
+
+$this->getJson('/api/v1/activities?from=31-12-2026')
+    ->assertUnprocessable()                   // 422
+    ->assertJsonValidationErrors('from');
+```
+
+```bash
+php artisan test
+```
+
+### ✅ Comprueba la sesión 12
+
+| Petición | Esperado |
+|---|---|
+| `GET /api/ping` | **200** · `{"pong": true, …}` |
+| `GET /api/no-existe` | **404** · `{"message": …}` en JSON |
+| `GET /api/v1/activities` | `data` (10), `links`, `meta`; solo actividades futuras |
+| `GET /api/v1/activities/1` | Una actividad, organizador **sin email** |
+| `GET /api/v1/activities/99999` | **404** en JSON |
+| `GET /api/v1/activities?search=git&category=taller` | Solo talleres de Git; `links.next` conserva los filtros |
+| `GET /api/v1/activities?per_page=1000` | `meta.per_page` = **50** |
+| `GET /api/v1/activities?from=31-12-2026` | **422** con `errors.from` |
+| `GET /api/v1/categories` | Categorías con `activities_count` |
+| `GET /api/v1/categories/taller/activities` | Lo mismo que `?category=taller` |
+| `GET /api/v1/categories/no-existe/activities` | **404** en JSON |
+
+**Lo que hemos construido:**
+
+| Pieza | Para qué |
+|---|---|
+| `routes/api.php` | Rutas que empiezan por `/api`, sin sesión ni CSRF |
+| Grupo `v1` | Poder cambiar la API sin romper a quien ya la usa |
+| ***API Resources*** | Decidir **qué** sale y **cómo**: el contrato |
+| `api.http` | Probar y documentar la API |
+
+> 💡 `install:api` avisa: *«Please add the `HasApiTokens` trait to your User model»*. No hace falta todavía: es para el *login* de la API con *tokens*, en la sesión 13 (Sanctum).
+
+Compara: `git diff sesion-09 sesion-12`.
+
+---
+
 ## A. Chuleta de comandos
 
 ```bash
@@ -4357,6 +4912,9 @@ php artisan make:request StoreNombreRequest                              # Form 
 php artisan make:migration add_campo_to_tabla_table                      # modificar una tabla existente
 php artisan make:policy NombrePolicy --model=Nombre                      # reglas de autorización de un modelo
 php artisan make:middleware NombreMiddleware                             # middleware propio
+php artisan install:api                                                  # routes/api.php + Sanctum
+php artisan make:controller Api/V1/NombreController --api --model=Nombre # controlador de API (sin create/edit)
+php artisan make:resource NombreResource                                 # API Resource (modelo → JSON)
 
 # Base de datos
 php artisan db:show                     # conexión, versión de MySQL y tablas
@@ -4373,10 +4931,14 @@ php artisan route:list --except-vendor
 php artisan route:list --name=activities   # solo las rutas cuyo nombre contiene "activities"
 php artisan route:list -v                  # muestra también los middleware de cada ruta
 php artisan route:list --path=admin        # solo las rutas cuya URL contiene "admin"
+php artisan route:list --path=api          # solo las rutas de la API
 php artisan optimize:clear              # limpia cachés (config, rutas, vistas)
 
 # Tests
 php artisan test
+
+# Probar la API desde la terminal (en PowerShell, curl.exe)
+curl.exe -i -H "Accept: application/json" http://activate.test/api/v1/activities
 ```
 
 ---
@@ -4428,6 +4990,15 @@ php artisan test
 | Invitado en `/admin`: 403 en vez del login | El orden debe ser `['auth', 'admin']`. |
 | `Route [contact-messages.index] not defined` | Dentro del grupo se llama `admin.contact-messages.index`. |
 | `Return value must be of type bool, null returned` en un *gate* | `is_admin` vale `null` en un usuario recién creado: añade `'is_admin' => false` a `$attributes` en `User`. |
+| `/api/...` da 404 en HTML | Falta `php artisan install:api` (o la línea `api:` en `bootstrap/app.php`). |
+| `install:api` falla con `composer-runtime-api ^2.2` | Composer demasiado antiguo: `composer self-update`, o usa el de Laragon (ver [10.2](#102-paso-1--preparar-la-api)). |
+| Un error de la API sale en HTML | Falta `shouldRenderJsonWhen(...)` en `bootstrap/app.php` o la cabecera `Accept: application/json`. |
+| `Route [api.v1.activities.show] not defined` | Falta `->name('api.v1.')` en el grupo. |
+| El JSON no trae `category` u `organizer` | `whenLoaded`: falta `with(...)` o `load(...)`. |
+| No sale `available_spots` | `whenCounted`: falta `withCount('attendees')` o `loadCount(...)`. |
+| Sale el email del organizador | Se devuelve el modelo tal cual, o falta `UserResource`. |
+| PowerShell: `no se puede enlazar el parámetro 'Headers'` | Usa `curl.exe`, no `curl`. |
+| `á` en vez de `á` en el JSON | Es JSON válido: los clientes lo leen bien. |
 
 ---
 
@@ -4473,6 +5044,13 @@ php artisan test
 - **Gate**: permiso suelto, sin modelo, definido con `Gate::define()`.
 - **Alias de middleware**: nombre corto (`admin`) con el que se usa un middleware en las rutas.
 - **Grupo de rutas**: varias rutas que comparten middleware, prefijo de URL o prefijo de nombre.
+- **API**: interfaz para que otros programas usen la aplicación; devuelve datos (JSON), no páginas.
+- **JSON**: formato de texto para intercambiar datos (`{"clave": "valor"}`).
+- **Código de estado**: número de la respuesta HTTP que resume qué ha pasado (200, 404, 422…).
+- **Versionado de API**: prefijo `/v1` para poder cambiar la API sin romper a los clientes existentes.
+- **API Resource**: clase que transforma un modelo en el JSON que se publica (el contrato de la API).
+- **Minimización de datos**: publicar solo los datos personales imprescindibles (RGPD).
+- **Denegación de servicio (DoS)**: dejar un servidor sin recursos con peticiones costosas o masivas.
 
 ---
 

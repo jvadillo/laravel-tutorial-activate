@@ -17,7 +17,7 @@ class ActivityController extends Controller
     {
         $activities = Activity::with(['category', 'organizer'])
             ->withCount('attendees')
-            ->where('starts_at', '>=', now())
+            ->upcoming()
             ->orderBy('starts_at')
             ->paginate(8)
             ->withQueryString();

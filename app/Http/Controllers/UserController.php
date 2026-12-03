@@ -12,7 +12,7 @@ class UserController extends Controller
         $activities = $user->organizedActivities()
             ->with(['category', 'organizer'])
             ->withCount('attendees')
-            ->where('starts_at', '>=', now())
+            ->upcoming()
             ->orderBy('starts_at')
             ->get();
 
