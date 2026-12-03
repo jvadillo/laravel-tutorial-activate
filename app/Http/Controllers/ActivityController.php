@@ -8,6 +8,7 @@ use App\Models\Activity;
 use App\Models\Category;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
 class ActivityController extends Controller
@@ -55,12 +56,19 @@ class ActivityController extends Controller
 
     public function edit(Activity $activity): View
     {
+        // ¿Puede actualizar esta actividad? (ActivityPolicy@update). Si no → 403.
+        // 'update' y no 'edit': el formulario de edición sirve para actualizar, es el mismo permiso.
+        Gate::authorize('update', $activity);
+
         return view('activities.edit', [
             'activity' => $activity,
             'categories' => Category::orderBy('name')->get(),
         ]);
     }
 
+    /**
+     * La autorización la hace UpdateActivityRequest::authorize(), antes de validar.
+     */
     public function update(UpdateActivityRequest $request, Activity $activity): RedirectResponse
     {
         $activity->update($request->validated());
@@ -71,6 +79,8 @@ class ActivityController extends Controller
 
     public function destroy(Activity $activity): RedirectResponse
     {
+        Gate::authorize('delete', $activity);   // ActivityPolicy@delete
+
         // Las inscripciones se borran solas: cascadeOnDelete en activity_user
         $activity->delete();
 

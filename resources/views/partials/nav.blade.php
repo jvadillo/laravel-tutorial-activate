@@ -19,12 +19,17 @@
             <a href="{{ route('contact.create') }}"
                 @if (request()->routeIs('contact.*')) aria-current="page" @endif>Contacto</a>
         </li>
-        <li>
-            <a href="{{ route('contact-messages.index') }}"
-                @if (request()->routeIs('contact-messages.*')) aria-current="page" @endif>Mensajes</a>
-        </li>
 
         {{-- Ocultar un enlace no protege nada: la protección de verdad es el middleware de la ruta --}}
+
+        {{-- Gate access-admin: solo la administración ve el enlace --}}
+        @can('access-admin')
+            <li>
+                <a href="{{ route('admin.dashboard') }}"
+                    @if (request()->routeIs('admin.*')) aria-current="page" @endif>Administración</a>
+            </li>
+        @endcan
+
         @auth
             <li>
                 <a href="{{ route('activities.create') }}"

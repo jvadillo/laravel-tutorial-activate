@@ -2,7 +2,7 @@
 
 **Actívate** es una aplicación web para consultar las actividades de un centro educativo (talleres, charlas, excursiones, deporte…), ver quién las organiza y quién se ha apuntado.
 
-Este README es un **tutorial guiado** para que alguien que **nunca ha usado Laravel** construya la aplicación desde cero y llegue al mismo resultado que el último tag del repositorio (`sesion-08`).
+Este README es un **tutorial guiado** para que alguien que **nunca ha usado Laravel** construya la aplicación desde cero y llegue al mismo resultado que el último tag del repositorio (`sesion-09`).
 
 > Tecnologías: **Laravel 13**, **PHP 8.3+**, **MySQL**, **Blade** y **Pico.css**.
 
@@ -19,6 +19,7 @@ Este README es un **tutorial guiado** para que alguien que **nunca ha usado Lara
 6. [Sesión 6 → tag `sesion-06`: formularios y validación](#6-sesión-6--tag-sesion-06-formularios-y-validación)
 7. [Sesión 7 → tag `sesion-07`: CRUD completo](#7-sesión-7--tag-sesion-07-crud-completo)
 8. [Sesión 8 → tag `sesion-08`: autenticación](#8-sesión-8--tag-sesion-08-autenticación)
+9. [Sesión 9 → tag `sesion-09`: autorización y middleware](#9-sesión-9--tag-sesion-09-autorización-y-middleware)
 
 Anexos:
 
@@ -40,6 +41,7 @@ Cada **tag** de Git es una "foto" del proyecto al final de una sesión:
 | `sesion-06` | **Formularios**: publicar actividades y formulario de contacto, con **CSRF**, **validación**, errores en castellano, `old()` y mensajes *flash*. |
 | `sesion-07` | **CRUD completo**: editar y borrar, `Route::resource`, formulario compartido, **Form Requests** y gestión de los mensajes de contacto. |
 | `sesion-08` | **Autenticación**: registro, login y logout hechos a mano, middleware `auth` y `guest`, actividades del usuario de la sesión y página «Mi perfil». |
+| `sesion-09` | **Autorización**: `ActivityPolicy` (solo quien organiza edita y borra), rol `is_admin`, middleware `admin`, zona `/admin` con mensajes y CRUD de categorías. |
 
 Para ver el código de cualquier sesión:
 
@@ -3627,6 +3629,717 @@ Compara: `git diff sesion-07 sesion-08`.
 
 ---
 
+## 9. Sesión 9 → tag `sesion-09`: autorización y middleware
+
+**Objetivo:** cerrar el agujero de la sesión 8. Entra como `demo@activate.test` y escribe a mano `/activities/3/edit`: si la actividad 3 es de otra persona… **puedes editarla**. Y borrarla. En esta sesión:
+
+- **Paso 1 · *Policy***: solo quien **organiza** una actividad puede editarla o borrarla.
+- **Paso 2 · Administración**: un rol `is_admin` que **puede con todo**.
+- **Paso 3 · Middleware propio**: una zona **`/admin`** solo para la administración.
+
+### 9.1. ¿Qué es autorizar?
+
+| | Pregunta | Ejemplo en Actívate | Sesión |
+|---|---|---|---|
+| **Autenticación** | ¿**Quién** eres? | «Soy Ana, y lo demuestro con mi contraseña» | 8 ✅ |
+| **Autorización** | ¿Qué **puedes** hacer? | «Ana solo puede editar **sus** actividades» | **9** |
+
+- El middleware `auth` solo responde a la **primera** pregunta: deja pasar a **cualquiera** con sesión.
+- Cuando la respuesta a la segunda es «no», el servidor contesta **403 Prohibido**: *«sé quién eres, pero esto no puedes hacerlo»*.
+
+> 🔓 Este fallo tiene nombre: **IDOR** (*Insecure Direct Object Reference*: cambiar el id de la URL para llegar a algo ajeno). Forma parte de *Broken Access Control*, el **nº 1 del OWASP Top 10**.
+
+Antes de programar, escribimos **en palabras** quién puede hacer qué. Esta tabla es el guion de la sesión:
+
+| Acción | ¿Quién puede? | ¿Cómo? |
+|---|---|---|
+| Ver el listado y el detalle | Todo el mundo, también los invitados | Nada que hacer |
+| Crear una actividad | Cualquiera **con sesión** | Middleware `auth` (sesión 8) ✅ |
+| Editar o borrar una actividad | **Quien la organiza**… o la **administración** | ***Policy*** (pasos 1 y 2) |
+| Entrar en `/admin` | Solo la **administración** | **Middleware propio** (paso 3) |
+
+**Primera idea: un `if` en el controlador.**
+
+```php
+public function edit(Request $request, Activity $activity)
+{
+    if ($request->user()->id !== $activity->user_id) {
+        abort(403);    // corta aquí y responde «403 Prohibido»
+    }
+    // …
+}
+```
+
+Funciona, pero habría que **copiarlo** en `edit`, `update` y `destroy`, y otra vez en la **vista** para ocultar los botones. Y cuando llegue la administración, cambiar los cuatro sitios sin olvidar ninguno. Mejor escribir la regla **una sola vez** y **preguntar por ella** donde haga falta: eso es una ***policy***.
+
+### 9.2. Paso 1 · La *policy*
+
+```bash
+php artisan make:policy ActivityPolicy --model=Activity
+```
+
+- Se crea `app/Policies/ActivityPolicy.php`.
+- Laravel la **encuentra sola** por el nombre: `Activity` → `ActivityPolicy`.
+- Artisan genera siete métodos de ejemplo: **deja solo los que uses**. Si un método no existe, Laravel **deniega**.
+
+```php
+<?php
+
+namespace App\Policies;
+
+use App\Models\Activity;
+use App\Models\User;
+
+class ActivityPolicy
+{
+    /**
+     * ¿Puede $user editar $activity? Solo quien la organiza.
+     */
+    public function update(User $user, Activity $activity): bool
+    {
+        return $user->id === $activity->user_id;
+    }
+
+    /**
+     * ¿Puede $user borrar $activity? Solo quien la organiza.
+     */
+    public function delete(User $user, Activity $activity): bool
+    {
+        return $user->id === $activity->user_id;
+    }
+}
+```
+
+Cada método es **una pregunta**: responde `true` (puede) o `false` (no puede).
+
+**Preguntar a la *policy* desde el controlador** (`ActivityController`, añade `use Illuminate\Support\Facades\Gate;`):
+
+```php
+public function edit(Activity $activity): View
+{
+    // ¿Puede actualizar esta actividad? (ActivityPolicy@update). Si no → 403.
+    Gate::authorize('update', $activity);
+
+    return view('activities.edit', [
+        'activity' => $activity,
+        'categories' => Category::orderBy('name')->get(),
+    ]);
+}
+
+public function destroy(Activity $activity): RedirectResponse
+{
+    Gate::authorize('delete', $activity);   // ActivityPolicy@delete
+
+    $activity->delete();
+
+    return redirect()->route('activities.index')
+        ->with('success', 'Actividad eliminada.');
+}
+```
+
+- `Gate::authorize('update', $activity)`: como `$activity` es un `Activity`, Laravel busca `ActivityPolicy` y llama a su método `update()`.
+- El **usuario no se lo pasas tú**: Laravel pone el de la sesión.
+- `true` → el controlador **sigue**; `false` → **403** y no se ejecuta nada más.
+- ¿Por qué `'update'` en `edit`? Porque el formulario de edición sirve **para actualizar**: es el mismo permiso.
+
+**¿Y `update`? La *Form Request*.** En la sesión 7 dejamos un aviso: *«En la sesión 9 cambiará `authorize()`»*. Ha llegado el momento, en `app/Http/Requests/UpdateActivityRequest.php`:
+
+```php
+class UpdateActivityRequest extends StoreActivityRequest
+{
+    public function authorize(): bool
+    {
+        // $this->route('activity'): la actividad de la URL {activity}, ya convertida en modelo
+        return $this->user()->can('update', $this->route('activity'));
+    }
+}
+```
+
+- Una *Form Request* ejecuta **`authorize()` antes que `rules()`**: si devuelve `false` → **403**.
+- `->can(...)` pregunta a la misma *policy*, pero devuelve `true` / `false` en vez de cortar.
+- ¿Hace falta, si ya protegemos `edit`? **Sí**: el `PUT` se puede enviar **sin pasar por el formulario** (F12, copiando el HTML…).
+
+**En las vistas: `@can`.** En `activities/show.blade.php`, sustituye el `@auth` de la sesión 8 por un `@can` en cada botón:
+
+```blade
+<div class="actions">
+    @can('update', $activity)
+        <a href="{{ route('activities.edit', $activity) }}" role="button" class="secondary">Editar</a>
+    @endcan
+
+    @can('delete', $activity)
+        <form method="POST" action="{{ route('activities.destroy', $activity) }}"
+            onsubmit="return confirm('¿Seguro que quieres borrar esta actividad?')">
+            @csrf
+            @method('DELETE')
+            <button type="submit" class="contrast">Borrar</button>
+        </form>
+    @endcan
+</div>
+```
+
+Y lo mismo en el enlace *Editar* de las tarjetas de `activities/index.blade.php` (`@can('update', $activity)`).
+
+- `@can … @endcan`: lo de dentro solo se pinta si la *policy* dice que **sí**.
+- Para un **invitado**, `@can` siempre es `false`: no hace falta añadir `@auth`.
+
+> ⚠️ **Ocultar un botón no es seguridad.** Cualquiera puede escribir la URL a mano. `@can` mejora la experiencia; lo que **protege** es el servidor (`Gate::authorize`, *Form Request*). **Hacen falta las dos cosas.**
+
+**Una regla, tres sitios:**
+
+| Dónde | Código | Si no puede… |
+|---|---|---|
+| Controlador (`edit`, `destroy`) | `Gate::authorize('update', $activity)` | **403** |
+| *Form Request* (`update`) | `$this->user()->can('update', …)` en `authorize()` | **403** |
+| Vista (`show`, `index`) | `@can('update', $activity)` | El botón **no se pinta** |
+
+La regla vive **en un solo sitio**: `ActivityPolicy`. Si mañana cambia, se cambia allí.
+
+> 📌 Otras formas que verás en la documentación: en la ruta, `->can('update', 'activity')`, o con el atributo `#[Authorize('update', 'activity')]` en el método. En tutoriales anteriores a Laravel 11 verás `$this->authorize(…)`: hoy se escribe `Gate::authorize(…)`.
+
+**✅ Punto de control** (entra con `demo@activate.test` / `password`): en **tu** actividad ves los botones y puedes editarla; en una **ajena** no hay botones, y `/activities/{id}/edit` escrito a mano da **403**.
+
+### 9.3. Paso 2 · El rol de administración
+
+Un campo booleano en `users`:
+
+```bash
+php artisan make:migration add_is_admin_to_users_table
+```
+
+```php
+public function up(): void
+{
+    Schema::table('users', function (Blueprint $table) {
+        $table->boolean('is_admin')->default(false)->after('password');
+    });
+}
+
+public function down(): void
+{
+    Schema::table('users', function (Blueprint $table) {
+        $table->dropColumn('is_admin');
+    });
+}
+```
+
+En `app/Models/User.php`, el *cast* y un valor por defecto:
+
+```php
+/**
+ * Valores por defecto de un usuario recién creado, antes de leerlo de la BD
+ * (los mismos que el default() de la migración).
+ *
+ * @var array<string, mixed>
+ */
+protected $attributes = [
+    'is_admin' => false,
+];
+
+protected function casts(): array
+{
+    return [
+        'email_verified_at' => 'datetime',
+        'password' => 'hashed',
+        'is_admin' => 'boolean',   // ⚠️ NO va en #[Fillable]
+    ];
+}
+```
+
+- **¿Por qué `$attributes`?** Un usuario recién creado con `User::create()` **no se vuelve a leer** de la BD: el `default(false)` de la migración solo existe en MySQL, y en PHP `is_admin` valdría `null`. `$attributes` da el mismo valor por defecto en PHP.
+- **¿Por qué `is_admin` NO va en `#[Fillable]`?** `Fillable` son los campos que se pueden rellenar **de golpe con datos de un formulario**. Si estuviera ahí y algún día guardáramos `$request->all()`, bastaría con añadir `<input name="is_admin" value="1">` al registro para hacerse administrador.
+
+En `database/factories/UserFactory.php`, un *state* para crear administradores (las *factories* **no miran** `#[Fillable]`):
+
+```php
+/**
+ * State: usuario de la administración (las factories no miran #[Fillable]).
+ */
+public function admin(): static
+{
+    return $this->state(fn (array $attributes) => [
+        'is_admin' => true,
+    ]);
+}
+```
+
+Y en `DatabaseSeeder`, después del usuario demo:
+
+```php
+// Administración (sesión 9): puede editar y borrar cualquier actividad y entrar en /admin
+User::factory()->admin()->create([
+    'name' => 'Administración',
+    'email' => 'admin@activate.test',
+]);
+```
+
+```bash
+php artisan migrate:fresh --seed
+```
+
+> ⚠️ `migrate:fresh` **borra todas las tablas**: los usuarios que hayas registrado a mano desaparecen.
+
+**`before()`: la administración puede con todo.** En `ActivityPolicy`:
+
+```php
+/**
+ * Se ejecuta ANTES que update() o delete().
+ */
+public function before(User $user, string $ability): ?bool
+{
+    if ($user->is_admin) {
+        return true;      // ✅ permitido, sin mirar nada más
+    }
+
+    return null;          // 🤷 «yo no decido»: que decida update() o delete()
+}
+```
+
+- **No hay que tocar** el controlador, la *Form Request* ni las vistas: todos preguntan a la *policy*.
+- ⚠️ Devuelve **`null`**, no `false`: un `false` **prohibiría** todo a quien no es administración, ¡también editar lo suyo!
+
+| Quién | Actividad | `before()` | `update()` | Resultado |
+|---|---|---|---|---|
+| Ana | La suya | `null` | `true` | ✅ |
+| Ana | La de Luis | `null` | `false` | ⛔ 403 |
+| Administración | Cualquiera | `true` | *(ni se llama)* | ✅ |
+
+**✅ Punto de control:** con `admin@activate.test` / `password` ves *Editar* y *Borrar* en **todas** las actividades, y funcionan. Con `demo@activate.test`, todo sigue como en el paso 1.
+
+### 9.4. Paso 3 · Middleware propio y zona `/admin`
+
+Ya usas dos middleware: `auth` y `guest`. Son **capas** que la petición atraviesa **antes** de llegar al controlador:
+
+```
+Petición ──► [grupo web: cookies, sesión, CSRF, binding…] ──► [auth] ──► [admin] ──► Controlador
+                                                                │           │
+                                                          sin sesión     no es admin
+                                                           → login         → 403
+```
+
+- Cada capa mira la petición y **la deja pasar** a la siguiente… o **la corta** (redirige, 403).
+- El **grupo `web`** lo pone Laravel en todas las rutas de `routes/web.php`.
+
+**¿Por qué un middleware y no una *policy*?**
+
+- ***Policy***: ¿puede hacer **esta acción** con **este** recurso? *«¿Puede Ana editar la actividad 3?»* Depende de qué actividad sea → se pregunta en el controlador.
+- **Middleware**: ¿puede **entrar en esta zona**? *«¿Puede Ana entrar en `/admin`?»* Da igual qué página sea → se decide **antes** de llegar a ningún controlador, con **una línea** en las rutas. Todas las rutas de `/admin` quedan protegidas a la vez.
+
+**Crear el middleware:**
+
+```bash
+php artisan make:middleware EnsureUserIsAdmin
+```
+
+```php
+<?php
+
+namespace App\Http\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+class EnsureUserIsAdmin
+{
+    /**
+     * @param  Closure(Request): (Response)  $next
+     */
+    public function handle(Request $request, Closure $next): Response
+    {
+        // ?->: si no hay sesión, user() es null y no da error
+        if (! $request->user()?->is_admin) {
+            abort(403, 'Acceso reservado a la administración.');
+        }
+
+        return $next($request);   // ✅ la deja pasar a la siguiente capa
+    }
+}
+```
+
+- `handle()` recibe la petición y `$next`, «la siguiente capa».
+- Si no es administración → `abort(403)`: la petición no sigue.
+- Si lo es → `return $next($request)`: la deja pasar.
+
+**Darle un nombre corto (alias).** Para escribir `'admin'` en las rutas, igual que `'auth'`, en `bootstrap/app.php`:
+
+```php
+use App\Http\Middleware\EnsureUserIsAdmin;
+
+return Application::configure(basePath: dirname(__DIR__))
+    // …
+    ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->alias([
+            'admin' => EnsureUserIsAdmin::class,     // nombre corto => clase
+        ]);
+    })
+    // …
+```
+
+`auth` y `guest` ya vienen registrados de serie. Sin el alias, Laravel buscaría una clase llamada `admin`: *Target class [admin] does not exist*.
+
+**El grupo `/admin`** (al final de `routes/web.php`):
+
+```php
+use App\Http\Controllers\Admin\CategoryController as AdminCategoryController;
+
+// Primero auth (¿hay sesión? si no → login), después admin (si no → 403)
+Route::middleware(['auth', 'admin'])
+    ->prefix('admin')       // las URL empiezan por /admin
+    ->name('admin.')        // los nombres empiezan por admin.
+    ->group(function () {
+        Route::view('/', 'admin.dashboard')->name('dashboard');
+
+        // Mensajes de contacto (sesión 7), ahora solo para la administración
+        Route::resource('contact-messages', ContactMessageController::class)
+            ->only(['index', 'show', 'update', 'destroy']);
+
+        // CRUD de categorías (el detalle público sigue en /categories/{slug})
+        Route::resource('categories', AdminCategoryController::class)
+            ->except(['show']);
+    });
+```
+
+| Método | Qué hace | Resultado |
+|---|---|---|
+| `middleware(['auth', 'admin'])` | Todas las rutas del grupo pasan por **los dos porteros** | |
+| `prefix('admin')` | Las URL empiezan por `/admin` | `/admin/categories` |
+| `name('admin.')` | Los **nombres** empiezan por `admin.` | `route('admin.categories.index')` |
+
+> ❓ **¿Por qué `auth` y después `admin`?** Primero: ¿hay sesión? (si no → al login). Después: ¿es administración? (si no → 403). Al revés, un invitado recibiría un 403 en vez de ir al login.
+>
+> `as AdminCategoryController` da otro nombre a la clase al importarla: ya existe un `CategoryController` (el público) y no pueden llamarse igual en el mismo fichero.
+
+**Los mensajes de contacto pasan a `/admin`.** Borra el `Route::resource('contact-messages', …)` que tenías suelto (ahora está dentro del grupo), mueve sus vistas a `resources/views/admin/contact-messages/` y cambia en ellas y en `ContactMessageController` los nombres: `route('contact-messages.…')` → `route('admin.contact-messages.…')` y `view('contact-messages.…')` → `view('admin.contact-messages.…')`. Quita también el enlace *Mensajes* del menú.
+
+**Un *gate* para el menú.** ¿Cómo mostramos el enlace *Administración* solo a quien puede entrar? En `app/Providers/AppServiceProvider.php`:
+
+```php
+use App\Models\User;
+use Illuminate\Support\Facades\Gate;
+
+public function boot(): void
+{
+    // …
+    Gate::define('access-admin', fn (User $user): bool => $user->is_admin);
+}
+```
+
+```blade
+{{-- partials/nav.blade.php, antes del @auth --}}
+@can('access-admin')
+    <li>
+        <a href="{{ route('admin.dashboard') }}"
+            @if (request()->routeIs('admin.*')) aria-current="page" @endif>Administración</a>
+    </li>
+@endcan
+```
+
+- Un ***gate*** es un permiso **suelto**: una función con nombre que responde sí o no.
+- A diferencia de la *policy*, **no depende de un modelo**. Se usa con el mismo `@can`.
+- ⚠️ Otra vez: ocultar el enlace **no protege** `/admin`. Lo protege el **middleware**.
+
+**El panel** `resources/views/admin/dashboard.blade.php`:
+
+```blade
+<x-layout title="Administración">
+    <h1>Administración</h1>
+
+    <div class="cards">
+        <article>
+            <h3><a href="{{ route('admin.contact-messages.index') }}">Mensajes de contacto</a></h3>
+            <p><small>Lee, marca como leídos y borra los mensajes del formulario de contacto.</small></p>
+        </article>
+
+        <article>
+            <h3><a href="{{ route('admin.categories.index') }}">Categorías</a></h3>
+            <p><small>Crea, edita y borra las categorías de las actividades.</small></p>
+        </article>
+    </div>
+</x-layout>
+```
+
+**Listado de categorías:**
+
+```bash
+php artisan make:controller Admin/CategoryController --resource --model=Category
+```
+
+```php
+// app/Http/Controllers/Admin/CategoryController.php
+public function index(): View
+{
+    return view('admin.categories.index', [
+        // withCount: añade activities_count a cada categoría con una sola consulta
+        'categories' => Category::withCount('activities')->orderBy('name')->get(),
+    ]);
+}
+```
+
+```blade
+{{-- resources/views/admin/categories/index.blade.php --}}
+<x-layout title="Categorías">
+    <p><a href="{{ route('admin.dashboard') }}">← Administración</a></p>
+
+    <h1>Categorías</h1>
+
+    <p><a href="{{ route('admin.categories.create') }}" role="button">Nueva categoría</a></p>
+
+    <table>
+        <thead>
+            <tr><th>Nombre</th><th>Slug</th><th>Actividades</th><th></th></tr>
+        </thead>
+        <tbody>
+            @foreach ($categories as $category)
+                <tr>
+                    <td><a href="{{ route('categories.show', $category) }}">{{ $category->name }}</a></td>
+                    <td><code>{{ $category->slug }}</code></td>
+                    <td>{{ $category->activities_count }}</td>
+                    <td class="actions">
+                        <a href="{{ route('admin.categories.edit', $category) }}">Editar</a>
+
+                        <form method="POST" action="{{ route('admin.categories.destroy', $category) }}"
+                            onsubmit="return confirm('¿Seguro que quieres borrar «{{ $category->name }}»?')">
+                            @csrf
+                            @method('DELETE')
+                            <button type="submit" class="contrast outline">Borrar</button>
+                        </form>
+                    </td>
+                </tr>
+            @endforeach
+        </tbody>
+    </table>
+</x-layout>
+```
+
+**✅ Punto de control:** con `demo@…`, `/admin` da **403** y no hay enlace; con `admin@…`, ves el panel, los mensajes y las categorías. `php artisan route:list --path=admin` muestra todas las rutas del grupo.
+
+### 9.5. Reto: CRUD de categorías
+
+Completa `/admin/categories` con `create`, `store`, `edit`, `update` y `destroy`:
+
+1. *Form Requests*: `name` obligatorio, máx. 50, **único** (al editar, ignorando la propia); `description` opcional, máx. 500.
+2. El **`slug` no se escribe**: se genera del nombre con `Str::slug` («Robótica» → `robotica`).
+3. **No se puede borrar una categoría con actividades**: vuelve al listado con *«No se puede borrar «Taller» porque tiene 7 actividades.»*
+4. Todo protegido por `admin`: ¡ya lo está, por estar dentro del grupo!
+
+**La columna `description`** no existía: otra migración.
+
+```bash
+php artisan make:migration add_description_to_categories_table
+```
+
+```php
+public function up(): void
+{
+    Schema::table('categories', function (Blueprint $table) {
+        $table->string('description', 500)->nullable()->after('slug');
+    });
+}
+
+public function down(): void
+{
+    Schema::table('categories', function (Blueprint $table) {
+        $table->dropColumn('description');
+    });
+}
+```
+
+Y añádela a `#[Fillable(['name', 'slug', 'description'])]` en `Category`.
+
+**Form Requests** (`php artisan make:request StoreCategoryRequest` y `UpdateCategoryRequest`):
+
+```php
+class StoreCategoryRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return true;   // ya lo protege el middleware admin
+    }
+
+    public function rules(): array
+    {
+        return [
+            'name' => ['required', 'string', 'max:50', Rule::unique('categories', 'name')],
+            'description' => ['nullable', 'string', 'max:500'],
+        ];
+    }
+
+    public function attributes(): array
+    {
+        return ['name' => 'nombre', 'description' => 'descripción'];
+    }
+}
+```
+
+```php
+class UpdateCategoryRequest extends StoreCategoryRequest
+{
+    public function rules(): array
+    {
+        return [
+            ...parent::rules(),
+            'name' => ['required', 'string', 'max:50', Rule::unique('categories', 'name')->ignore($this->route('category'))],
+        ];
+    }
+}
+```
+
+- `...parent::rules()` es el operador de **desempaquetado** (*spread*): copia las reglas del padre y después sobrescribimos `name`.
+- `->ignore($this->route('category'))`: al editar, el nombre puede coincidir con **el de la propia categoría**.
+
+**El resto del controlador:**
+
+```php
+use App\Http\Requests\StoreCategoryRequest;
+use App\Http\Requests\UpdateCategoryRequest;
+use Illuminate\Support\Str;
+
+public function create(): View
+{
+    return view('admin.categories.create', ['category' => new Category]);
+}
+
+public function store(StoreCategoryRequest $request): RedirectResponse
+{
+    Category::create([
+        ...$request->validated(),
+        'slug' => Str::slug($request->validated('name')),
+    ]);
+
+    return redirect()->route('admin.categories.index')->with('success', 'Categoría creada.');
+}
+
+public function edit(Category $category): View
+{
+    return view('admin.categories.edit', ['category' => $category]);
+}
+
+public function update(UpdateCategoryRequest $request, Category $category): RedirectResponse
+{
+    $category->update([
+        ...$request->validated(),
+        'slug' => Str::slug($request->validated('name')),
+    ]);
+
+    return redirect()->route('admin.categories.index')->with('success', 'Categoría actualizada.');
+}
+
+public function destroy(Category $category): RedirectResponse
+{
+    $activitiesCount = $category->activities()->count();
+
+    if ($activitiesCount > 0) {
+        return back()->with('error', "No se puede borrar «{$category->name}» porque tiene {$activitiesCount} actividades.");
+    }
+
+    $category->delete();
+
+    return redirect()->route('admin.categories.index')->with('success', 'Categoría eliminada.');
+}
+```
+
+> 💡 ¿Por qué comprobar antes de borrar? La clave foránea `activities.category_id` es `restrictOnDelete()` (sesión 4): MySQL impediría el borrado con una **excepción** (pantalla de error). Comprobándolo antes damos un mensaje amable.
+>
+> 🤔 **Para debatir:** «Robótica» y «Robotica» generan el mismo *slug*, y el índice único de `slug` fallaría. ¿Cómo lo evitarías? (Validar también el *slug* generado, añadir un sufijo…)
+
+**Vistas** con el mismo patrón que las actividades (sesión 7). El parcial `admin/categories/_form.blade.php`:
+
+```blade
+@csrf
+
+<x-form.input name="name" label="Nombre" :value="$category->name" maxlength="50" />
+
+<label for="description">Descripción <small>(opcional)</small></label>
+<textarea id="description" name="description" rows="3" maxlength="500"
+    @error('description') aria-invalid="true" @enderror>{{ old('description', $category->description) }}</textarea>
+@error('description')
+    <small class="field-error">{{ $message }}</small>
+@enderror
+```
+
+`create.blade.php` (`action="{{ route('admin.categories.store') }}"`) y `edit.blade.php` (`route('admin.categories.update', $category)` + `@method('PUT')`) solo cambian el `<form>` y el botón.
+
+**Mensaje *flash* de error.** En `partials/flash.blade.php`:
+
+```blade
+@if (session('error'))
+    <div class="flash flash--error" role="alert">{{ session('error') }}</div>
+@endif
+```
+
+```css
+/* Mensaje flash de error (sesión 9) */
+.flash--error {
+    background: #ffebee;
+    border-left: 4px solid #c62828;
+    color: #b71c1c;
+}
+
+/* Botones dentro de una celda de tabla (administración) */
+td.actions {
+    display: table-cell;
+}
+
+td.actions > * {
+    display: inline-block;
+    margin-right: 0.5rem;
+}
+
+td.actions button {
+    padding: 0.2rem 0.6rem;
+    font-size: 0.9rem;
+}
+```
+
+> **⭐ Para pensar:** ¿y un rol «moderación» que **lee** mensajes pero **no los borra**? ¿*Gate*, *policy* o middleware? ¿Bastaría un booleano? (Pista: un booleano no escala; una columna `role` y una `ContactMessagePolicy` sí.)
+
+### 9.6. Tests
+
+`tests/Feature/AuthorizationTest.php` automatiza la «prueba de penetración casera» y `tests/Feature/AdminCategoryTest.php` el reto. Los tests de los mensajes de contacto ahora entran como administración:
+
+```php
+$this->actingAs(User::factory()->admin()->create());
+
+$this->get(route('activities.edit', $ajena))->assertForbidden();   // 403
+```
+
+```bash
+php artisan test
+```
+
+### ✅ Comprueba la sesión 9: prueba de penetración casera 🕵️
+
+Intenta **saltarte** las reglas, como haría un atacante:
+
+| Quién | Qué intenta | Esperado | Lo para… |
+|---|---|---|---|
+| Invitado | `GET /activities/1/edit` | → login | `auth` |
+| `demo@…` | Editar **su** actividad | ✅ | |
+| `demo@…` | `GET /activities/{ajena}/edit` a mano | **403** | `Gate::authorize` |
+| `demo@…` | Enviar el formulario de una ajena (copiando el HTML) | **403** | *Form Request* |
+| `demo@…` | Borrar una ajena (formulario `DELETE` con F12) | **403** | `Gate::authorize` |
+| `admin@…` | Editar o borrar **cualquiera** | ✅ | `before()` |
+| Invitado | `GET /admin` | → login | `auth` |
+| `demo@…` | `GET /admin` o `/admin/categories` | **403** | `admin` |
+| `admin@…` | Crear «Robótica» | *slug* `robotica` | |
+| `admin@…` | Borrar una categoría con actividades | Mensaje rojo, **sin excepción** | |
+
+**Resumen: ¿qué herramienta uso?**
+
+| Herramienta | Responde a… | En Actívate |
+|---|---|---|
+| **Middleware** | ¿Puede **entrar en esta zona**? | `auth` (crear, editar…) · `admin` (todo `/admin`) |
+| ***Policy*** | ¿Puede hacer **esta acción** con **este** recurso? | `ActivityPolicy`: `update`, `delete` y `before` |
+| ***Gate*** | ¿Tiene este **permiso** suelto, sin modelo? | `access-admin` (enlace del menú) |
+| **`@can`** | ¿Pinto este botón o enlace? | Botones del detalle · menú |
+
+**Protegen** (en el servidor): middleware, `Gate::authorize()`, `authorize()` de la *Form Request*. **Solo muestra u oculta** (en la vista): `@can`.
+
+Compara: `git diff sesion-08 sesion-09`.
+
+---
+
 ## A. Chuleta de comandos
 
 ```bash
@@ -3642,6 +4355,8 @@ php artisan make:seeder NombreSeeder
 php artisan make:controller NombreController --resource --model=Nombre   # los 7 métodos de un recurso
 php artisan make:request StoreNombreRequest                              # Form Request
 php artisan make:migration add_campo_to_tabla_table                      # modificar una tabla existente
+php artisan make:policy NombrePolicy --model=Nombre                      # reglas de autorización de un modelo
+php artisan make:middleware NombreMiddleware                             # middleware propio
 
 # Base de datos
 php artisan db:show                     # conexión, versión de MySQL y tablas
@@ -3657,6 +4372,7 @@ php artisan tinker
 php artisan route:list --except-vendor
 php artisan route:list --name=activities   # solo las rutas cuyo nombre contiene "activities"
 php artisan route:list -v                  # muestra también los middleware de cada ruta
+php artisan route:list --path=admin        # solo las rutas cuya URL contiene "admin"
 php artisan optimize:clear              # limpia cachés (config, rutas, vistas)
 
 # Tests
@@ -3703,6 +4419,15 @@ php artisan test
 | `Call to a member function organizedActivities() on null` | La ruta `store` no tiene el middleware `auth`. |
 | Tras entrar, vuelve al login en bucle | `APP_URL` no coincide con la URL que usas (p. ej. `http://activate.test`). |
 | «Recordarme» hace que el login falle siempre | `remember` va como **2.º parámetro** de `Auth::attempt()`, no dentro de `$credentials`. |
+| Siempre 403, incluso en tu propia actividad | Tipos distintos en `===`: compruébalo con `dd($user->id, $activity->user_id)`. |
+| La *policy* no se aplica (todo permitido) | Falta `Gate::authorize()`, o el nombre / *namespace* está mal: `App\Policies\ActivityPolicy`. |
+| Quien no es administración ya no puede editar **nada** | `before()` devuelve `false` en vez de `null`. |
+| `Call to undefined method …::authorize()` | `$this->authorize()` ya no existe en los controladores: usa `Gate::authorize()`. |
+| La *Form Request* de edición deja pasar a cualquiera | Falta sobrescribir `authorize()` en `UpdateActivityRequest`. |
+| `Target class [admin] does not exist` | Falta el alias del middleware en `bootstrap/app.php`. |
+| Invitado en `/admin`: 403 en vez del login | El orden debe ser `['auth', 'admin']`. |
+| `Route [contact-messages.index] not defined` | Dentro del grupo se llama `admin.contact-messages.index`. |
+| `Return value must be of type bool, null returned` en un *gate* | `is_admin` vale `null` en un usuario recién creado: añade `'is_admin' => false` a `$attributes` en `User`. |
 
 ---
 
@@ -3741,6 +4466,13 @@ php artisan test
 - **Middleware**: «portero» que se ejecuta antes que el controlador y decide si la petición pasa (`auth`, `guest`).
 - **Fijación de sesión**: ataque que reutiliza un id de sesión conocido; se evita con `session()->regenerate()`.
 - **Enumeración de usuarios**: averiguar quién tiene cuenta a partir de mensajes de error demasiado concretos.
+- **Autorización**: comprobar qué **puede hacer** un usuario ya identificado.
+- **403 Forbidden**: respuesta HTTP «sé quién eres, pero esto no puedes hacerlo».
+- **IDOR**: acceder a recursos ajenos cambiando el id de la URL.
+- **Policy**: clase con las reglas de autorización de un modelo (`ActivityPolicy`).
+- **Gate**: permiso suelto, sin modelo, definido con `Gate::define()`.
+- **Alias de middleware**: nombre corto (`admin`) con el que se usa un middleware en las rutas.
+- **Grupo de rutas**: varias rutas que comparten middleware, prefijo de URL o prefijo de nombre.
 
 ---
 

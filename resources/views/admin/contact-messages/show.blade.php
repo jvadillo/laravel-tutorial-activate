@@ -1,5 +1,5 @@
 <x-layout :title="'Mensaje de ' . $message->name">
-    <p><a href="{{ route('contact-messages.index') }}">← Volver a los mensajes</a></p>
+    <p><a href="{{ route('admin.contact-messages.index') }}">← Volver a los mensajes</a></p>
 
     <h1>Mensaje de {{ $message->name }}</h1>
 
@@ -24,7 +24,7 @@
 
     <div class="actions">
         {{-- PATCH: solo cambiamos un campo (read_at) --}}
-        <form method="POST" action="{{ route('contact-messages.update', $message) }}">
+        <form method="POST" action="{{ route('admin.contact-messages.update', $message) }}">
             @csrf
             @method('PATCH')
             <button type="submit" class="secondary">
@@ -32,7 +32,7 @@
             </button>
         </form>
 
-        <form method="POST" action="{{ route('contact-messages.destroy', $message) }}"
+        <form method="POST" action="{{ route('admin.contact-messages.destroy', $message) }}"
             onsubmit="return confirm('¿Seguro que quieres borrar este mensaje?')">
             @csrf
             @method('DELETE')

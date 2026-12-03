@@ -94,3 +94,25 @@ footer {
     margin: 0;
     padding: 0.4rem 0.9rem;
 }
+
+/* Mensaje flash de error (sesión 9) */
+.flash--error {
+    background: #ffebee;
+    border-left: 4px solid #c62828;
+    color: #b71c1c;
+}
+
+/* Botones dentro de una celda de tabla (administración) */
+td.actions {
+    display: table-cell;
+}
+
+td.actions > * {
+    display: inline-block;
+    margin-right: 0.5rem;
+}
+
+td.actions button {
+    padding: 0.2rem 0.6rem;
+    font-size: 0.9rem;
+}

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\ContactMessage;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -10,13 +11,21 @@ class ContactMessageManagementTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Desde la sesión 9, los mensajes están en /admin: solo para la administración
+        $this->actingAs(User::factory()->admin()->create());
+    }
+
     public function test_index_lists_messages_newest_first_with_the_unread_count(): void
     {
         ContactMessage::factory()->create(['name' => 'Antiguo', 'created_at' => now()->subDays(2)]);
         ContactMessage::factory()->create(['name' => 'Reciente', 'created_at' => now()]);
         ContactMessage::factory()->read()->create(['name' => 'Leído', 'created_at' => now()->subDay()]);
 
-        $this->get(route('contact-messages.index'))
+        $this->get(route('admin.contact-messages.index'))
             ->assertOk()
             ->assertSee('Tienes <strong>2</strong> mensajes sin leer', false)
             ->assertSeeInOrder(['Reciente', 'Leído', 'Antiguo']);
@@ -27,7 +36,7 @@ class ContactMessageManagementTest extends TestCase
         ContactMessage::factory()->create(['name' => 'Pendiente']);
         ContactMessage::factory()->read()->create(['name' => 'Archivado']);
 
-        $this->get(route('contact-messages.index', ['unread' => 1]))
+        $this->get(route('admin.contact-messages.index', ['unread' => 1]))
             ->assertSee('Pendiente')
             ->assertDontSee('Archivado');
     }
@@ -36,7 +45,7 @@ class ContactMessageManagementTest extends TestCase
     {
         $message = ContactMessage::factory()->create(['message' => 'Propongo un taller de fotografía.']);
 
-        $this->get(route('contact-messages.show', $message))
+        $this->get(route('admin.contact-messages.show', $message))
             ->assertOk()
             ->assertSee('Propongo un taller de fotografía.')
             ->assertSee('Marcar como leído');
@@ -46,11 +55,11 @@ class ContactMessageManagementTest extends TestCase
     {
         $message = ContactMessage::factory()->create();
 
-        $this->patch(route('contact-messages.update', $message))
+        $this->patch(route('admin.contact-messages.update', $message))
             ->assertSessionHas('success');
         $this->assertNotNull($message->fresh()->read_at);
 
-        $this->patch(route('contact-messages.update', $message));
+        $this->patch(route('admin.contact-messages.update', $message));
         $this->assertNull($message->fresh()->read_at);
     }
 
@@ -58,15 +67,15 @@ class ContactMessageManagementTest extends TestCase
     {
         $message = ContactMessage::factory()->create();
 
-        $this->delete(route('contact-messages.destroy', $message))
-            ->assertRedirect(route('contact-messages.index'));
+        $this->delete(route('admin.contact-messages.destroy', $message))
+            ->assertRedirect(route('admin.contact-messages.index'));
 
         $this->assertModelMissing($message);
     }
 
     public function test_only_four_actions_are_registered(): void
     {
-        $this->get('/contact-messages/create')->assertNotFound();
-        $this->post('/contact-messages', [])->assertMethodNotAllowed();
+        $this->get('/admin/contact-messages/create')->assertNotFound();
+        $this->post('/admin/contact-messages', [])->assertMethodNotAllowed();
     }
 }

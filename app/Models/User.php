@@ -20,6 +20,16 @@ class User extends Authenticatable
     use HasFactory, Notifiable;
 
     /**
+     * Valores por defecto de un usuario recién creado, antes de leerlo de la BD
+     * (los mismos que el default() de la migración).
+     *
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'is_admin' => false,
+    ];
+
+    /**
      * Get the attributes that should be cast.
      *
      * @return array<string, string>
@@ -29,6 +39,7 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'is_admin' => 'boolean',   // ⚠️ NO va en #[Fillable]: nadie debe poder hacerse admin desde un formulario
         ];
     }
 

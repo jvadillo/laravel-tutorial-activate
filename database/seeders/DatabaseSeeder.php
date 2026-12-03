@@ -37,6 +37,12 @@ class DatabaseSeeder extends Seeder
             'email' => 'demo@activate.test',
         ]);
 
+        // Administración (sesión 9): puede editar y borrar cualquier actividad y entrar en /admin
+        User::factory()->admin()->create([
+            'name' => 'Administración',
+            'email' => 'admin@activate.test',
+        ]);
+
         $users = User::factory(10)->create();
         // Añadir el usuario demo a la lista de usuarios
         $users->push($demo);

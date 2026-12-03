@@ -1,4 +1,6 @@
 <x-layout title="Mensajes de contacto">
+    <p><a href="{{ route('admin.dashboard') }}">← Administración</a></p>
+
     <h1>Mensajes de contacto</h1>
 
     <p>
@@ -11,9 +13,9 @@
 
     <p>
         @if (request()->boolean('unread'))
-            <a href="{{ route('contact-messages.index') }}">Ver todos</a>
+            <a href="{{ route('admin.contact-messages.index') }}">Ver todos</a>
         @else
-            <a href="{{ route('contact-messages.index', ['unread' => 1]) }}">Solo no leídos</a>
+            <a href="{{ route('admin.contact-messages.index', ['unread' => 1]) }}">Solo no leídos</a>
         @endif
     </p>
 
@@ -32,7 +34,7 @@
             <tbody>
                 @foreach ($messages as $message)
                     <tr @class(['unread' => ! $message->isRead()])>
-                        <td><a href="{{ route('contact-messages.show', $message) }}">{{ $message->name }}</a></td>
+                        <td><a href="{{ route('admin.contact-messages.show', $message) }}">{{ $message->name }}</a></td>
                         <td>{{ \App\Models\ContactMessage::SUBJECTS[$message->subject] ?? $message->subject }}</td>
                         <td>{{ $message->created_at->diffForHumans() }}</td>
                         <td>

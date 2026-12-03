@@ -25,21 +25,27 @@
         </ul>
     </article>
 
-    {{-- Solo con sesión (en la sesión 9: solo quien la organiza) --}}
-    @auth
+    {{--
+        @can pregunta a ActivityPolicy: solo quien organiza (o la administración) ve los botones.
+        Para un invitado, @can siempre es false. Ocultar un botón NO es seguridad: lo que protege
+        es Gate::authorize() en el controlador y authorize() en la Form Request.
+    --}}
     <div class="actions">
-        {{-- Editar es un enlace: solo MUESTRA un formulario (GET) --}}
-        <a href="{{ route('activities.edit', $activity) }}" role="button" class="secondary">Editar</a>
+        @can('update', $activity)
+            {{-- Editar es un enlace: solo MUESTRA un formulario (GET) --}}
+            <a href="{{ route('activities.edit', $activity) }}" role="button" class="secondary">Editar</a>
+        @endcan
 
-        {{-- Borrar MODIFICA datos: formulario con @csrf y @method('DELETE'), nunca un enlace --}}
-        <form method="POST" action="{{ route('activities.destroy', $activity) }}"
-            onsubmit="return confirm('¿Seguro que quieres borrar esta actividad?')">
-            @csrf
-            @method('DELETE')
-            <button type="submit" class="contrast">Borrar</button>
-        </form>
+        @can('delete', $activity)
+            {{-- Borrar MODIFICA datos: formulario con @csrf y @method('DELETE'), nunca un enlace --}}
+            <form method="POST" action="{{ route('activities.destroy', $activity) }}"
+                onsubmit="return confirm('¿Seguro que quieres borrar esta actividad?')">
+                @csrf
+                @method('DELETE')
+                <button type="submit" class="contrast">Borrar</button>
+            </form>
+        @endcan
     </div>
-    @endauth
 
     <h2>Asistentes</h2>
 

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\ActivityController;
+use App\Http\Controllers\Admin\CategoryController as AdminCategoryController;
 use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\Auth\SessionController;
 use App\Http\Controllers\CategoryController;
@@ -37,10 +38,6 @@ Route::get('/contact', [ContactController::class, 'create'])
 Route::post('/contact', [ContactController::class, 'store'])
     ->name('contact.store');
 
-// Reto de la sesión 7: gestión de los mensajes de contacto (4 acciones, 5 rutas: PUT y PATCH van a update)
-Route::resource('contact-messages', ContactMessageController::class)
-    ->only(['index', 'show', 'update', 'destroy']);
-
 // Autenticación (sesión 8). Solo para invitados: con sesión, guest redirige al inicio
 Route::middleware('guest')->group(function () {
     Route::get('/register', [RegisterController::class, 'create'])->name('register');
@@ -62,3 +59,19 @@ Route::middleware('auth')->group(function () {
     Route::get('/profile/password', [ProfileController::class, 'editPassword'])->name('profile.password.edit');
     Route::put('/profile/password', [ProfileController::class, 'updatePassword'])->name('profile.password.update');
 });
+
+// Zona de administración (sesión 9). Primero auth (¿hay sesión? si no → login), después admin (si no → 403)
+Route::middleware(['auth', 'admin'])
+    ->prefix('admin')       // las URL empiezan por /admin
+    ->name('admin.')        // los nombres empiezan por admin.
+    ->group(function () {
+        Route::view('/', 'admin.dashboard')->name('dashboard');
+
+        // Reto de la sesión 7, ahora solo para la administración: admin.contact-messages.*
+        Route::resource('contact-messages', ContactMessageController::class)
+            ->only(['index', 'show', 'update', 'destroy']);
+
+        // Reto de la sesión 9: CRUD de categorías (el detalle público sigue en /categories/{slug})
+        Route::resource('categories', AdminCategoryController::class)
+            ->except(['show']);
+    });

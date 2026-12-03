@@ -23,7 +23,7 @@ class ContactMessageController extends Controller
             ->paginate(15)
             ->withQueryString();
 
-        return view('contact-messages.index', [
+        return view('admin.contact-messages.index', [
             'messages' => $messages,
             'unreadCount' => ContactMessage::unread()->count(),
         ]);
@@ -31,7 +31,7 @@ class ContactMessageController extends Controller
 
     public function show(ContactMessage $contactMessage): View
     {
-        return view('contact-messages.show', ['message' => $contactMessage]);
+        return view('admin.contact-messages.show', ['message' => $contactMessage]);
     }
 
     /**
@@ -50,7 +50,7 @@ class ContactMessageController extends Controller
     {
         $contactMessage->delete();
 
-        return redirect()->route('contact-messages.index')
+        return redirect()->route('admin.contact-messages.index')
             ->with('success', 'Mensaje eliminado.');
     }
 }
