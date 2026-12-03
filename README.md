@@ -2,7 +2,7 @@
 
 **Actívate** es una aplicación web para consultar las actividades de un centro educativo (talleres, charlas, excursiones, deporte…), ver quién las organiza y quién se ha apuntado.
 
-Este README es un **tutorial guiado** para que alguien que **nunca ha usado Laravel** construya la aplicación desde cero y llegue al mismo resultado que el último tag del repositorio (`sesion-07`).
+Este README es un **tutorial guiado** para que alguien que **nunca ha usado Laravel** construya la aplicación desde cero y llegue al mismo resultado que el último tag del repositorio (`sesion-08`).
 
 > Tecnologías: **Laravel 13**, **PHP 8.3+**, **MySQL**, **Blade** y **Pico.css**.
 
@@ -18,6 +18,7 @@ Este README es un **tutorial guiado** para que alguien que **nunca ha usado Lara
 5. [Sesión 5 → tag `sesion-05`: relaciones, factories y seeders](#5-sesión-5--tag-sesion-05-relaciones-factories-y-seeders)
 6. [Sesión 6 → tag `sesion-06`: formularios y validación](#6-sesión-6--tag-sesion-06-formularios-y-validación)
 7. [Sesión 7 → tag `sesion-07`: CRUD completo](#7-sesión-7--tag-sesion-07-crud-completo)
+8. [Sesión 8 → tag `sesion-08`: autenticación](#8-sesión-8--tag-sesion-08-autenticación)
 
 Anexos:
 
@@ -38,6 +39,7 @@ Cada **tag** de Git es una "foto" del proyecto al final de una sesión:
 | `sesion-05` | **Relaciones** entre modelos (categoría, organizador, asistentes), **factories**, datos falsos masivos, paginación y página de perfil de usuario. |
 | `sesion-06` | **Formularios**: publicar actividades y formulario de contacto, con **CSRF**, **validación**, errores en castellano, `old()` y mensajes *flash*. |
 | `sesion-07` | **CRUD completo**: editar y borrar, `Route::resource`, formulario compartido, **Form Requests** y gestión de los mensajes de contacto. |
+| `sesion-08` | **Autenticación**: registro, login y logout hechos a mano, middleware `auth` y `guest`, actividades del usuario de la sesión y página «Mi perfil». |
 
 Para ver el código de cualquier sesión:
 
@@ -2887,6 +2889,744 @@ Compara: `git diff sesion-06 sesion-07`.
 
 ---
 
+## 8. Sesión 8 → tag `sesion-08`: autenticación
+
+**Objetivo:** hasta ahora **cualquiera** puede crear, editar y borrar, y todas las actividades nuevas las «organiza» el usuario demo. En esta sesión añadimos **cuentas de verdad**: cada persona se registra, entra con su contraseña y lo que crea es suyo. Lo haremos **a mano**, sin *starter kits*, para entender cada pieza.
+
+### 8.1. Autenticación ≠ autorización
+
+| | Pregunta | Ejemplo en Actívate | Sesión |
+|---|---|---|---|
+| **Autenticación** | ¿**Quién** eres? | «Soy Ana, y lo demuestro con mi contraseña» | **8** |
+| **Autorización** | ¿Qué **puedes** hacer? | «Ana solo puede editar **sus** actividades» | 9 |
+
+### 8.2. Cómo funciona un login: la sesión
+
+HTTP **no tiene memoria**: cada petición llega sola y el servidor no sabe que la anterior era tuya. La solución es la **sesión**:
+
+1. Tras comprobar la contraseña, el servidor **apunta** en la sesión: «este navegador es el usuario 7».
+2. Al navegador le da una **cookie** con el **identificador** de esa sesión (cifrado y `HttpOnly`: JavaScript no puede leerlo).
+3. En cada petición, el navegador **devuelve la cookie** y el servidor busca la sesión.
+
+```
+Navegador                         Laravel                          Tabla sessions
+   │  POST /login (email, password)  │                                   │
+   │ ───────────────────────────────►│ ¿La contraseña coincide con       │
+   │                                 │  el hash?  Sí                     │
+   │                                 │ ─────────────────────────────────►│ sesión X → user_id = 7
+   │ ◄─── Set-Cookie: sesión X ──────│                                   │
+   │  GET /activities/create         │                                   │
+   │  (Cookie: sesión X)             │                                   │
+   │ ───────────────────────────────►│ ─────────────────────────────────►│ lee X → user_id = 7
+   │ ◄─── 200 · formulario ──────────│                                   │
+```
+
+> 🧠 **«Iniciar sesión»** = guardar el **id del usuario** en la sesión. **«Cerrar sesión»** = borrarlo. Todo lo demás (formularios, validar, comprobar la contraseña) es preparación para llegar a ese momento.
+
+En Actívate las sesiones se guardan **en la base de datos**, en la tabla `sessions` (`SESSION_DRIVER=database` en el `.env`; la tabla la crea la migración de `users` que trae Laravel). Ábrela en HeidiSQL: verás la columna `user_id` vacía (`NULL`) mientras navegas como invitado.
+
+Si ya programaste un login en PHP «a mano», todo te sonará:
+
+| PHP «a mano» | Laravel |
+|---|---|
+| `session_start()` | Ya lo hace Laravel en cada petición web |
+| `password_hash($pass, PASSWORD_DEFAULT)` | El *cast* `'password' => 'hashed'` del modelo `User` |
+| `$_SESSION['user_id'] = $usuario['id']` | `Auth::login($user)` |
+| `SELECT … WHERE email = ?` + `password_verify()` + `$_SESSION[…]` | `Auth::attempt([...])` |
+| `$_SESSION['user_id']` en cualquier página | `Auth::user()` · `$request->user()` |
+| `if (!isset($_SESSION['user_id'])) header('Location: login.php')` | Middleware `auth` |
+| `$_SESSION = []; session_destroy();` | `Auth::logout()` + `invalidate()` |
+
+**El plan: 2 controladores, 5 rutas.** Como en la sesión 6, cada formulario va por parejas (GET muestra, POST recibe):
+
+| Paso | Petición | Controlador | Nombre |
+|---|---|---|---|
+| ① Registro | `GET /register` | `RegisterController@create` | `register` |
+| | `POST /register` | `RegisterController@store` | |
+| ② Login | `GET /login` | `SessionController@create` | `login` |
+| | `POST /login` | `SessionController@store` | |
+| ② Logout | `POST /logout` | `SessionController@destroy` | `logout` |
+
+> ¿Por qué `SessionController`? Porque hacer login es **crear** una sesión (`store`) y hacer logout es **destruirla** (`destroy`).
+
+### 8.3. Paso 1 · Registro
+
+```bash
+php artisan make:controller Auth/RegisterController
+```
+
+La barra crea el controlador en una subcarpeta: `app/Http/Controllers/Auth/RegisterController.php`, con el *namespace* `App\Http\Controllers\Auth`.
+
+**Rutas** (en `routes/web.php`; las agruparemos en 8.6):
+
+```php
+use App\Http\Controllers\Auth\RegisterController;
+
+Route::get('/register', [RegisterController::class, 'create'])->name('register');
+Route::post('/register', [RegisterController::class, 'store']);
+```
+
+Las dos tienen **la misma URL**: las distingue el **verbo**. Por eso el formulario puede usar `route('register')` como `action`.
+
+**Vista** `resources/views/auth/register.blade.php`:
+
+```blade
+<x-layout title="Crear cuenta">
+    <h1>Crear cuenta</h1>
+
+    <form method="POST" action="{{ route('register') }}" novalidate>
+        @csrf
+
+        <x-form.input name="name" label="Nombre" autocomplete="name" />
+
+        <x-form.input name="email" label="Email" type="email" autocomplete="email" />
+
+        {{-- ⚠️ Nunca old('password'): una contraseña no se devuelve al navegador --}}
+        <label for="password">Contraseña</label>
+        <input id="password" name="password" type="password" autocomplete="new-password"
+            @error('password') aria-invalid="true" @enderror>
+        @error('password')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+
+        {{-- El nombre exacto que espera la regla "confirmed" --}}
+        <label for="password_confirmation">Repite la contraseña</label>
+        <input id="password_confirmation" name="password_confirmation" type="password" autocomplete="new-password">
+
+        <button type="submit">Crear cuenta</button>
+    </form>
+</x-layout>
+```
+
+**`store()`, versión 1: validar y crear.**
+
+```php
+public function store(Request $request)
+{
+    $validated = $request->validate([
+        'name' => ['required', 'string', 'max:255'],
+        'email' => ['required', 'email', 'max:255', 'unique:users,email'],
+        'password' => ['required', 'confirmed', 'min:8'],
+    ]);
+
+    $user = User::create($validated);
+
+    dd($user);   // de momento, mirar qué se ha guardado
+}
+```
+
+- **`unique:users,email`**: el email **no** puede estar ya en la tabla `users`.
+- **`confirmed`**: tiene que llegar un campo `password_confirmation` **igual** a `password`.
+- **`min:8`**: mínimo 8 caracteres.
+
+Regístrate y mira la tabla `users`: la contraseña es algo como `$2y$12$Kd9…`. **Nadie ha llamado a `Hash::make()`**. ¿Quién la ha cifrado? El modelo `User`, que viene así de serie:
+
+```php
+#[Fillable(['name', 'email', 'password'])]
+#[Hidden(['password', 'remember_token'])]
+class User extends Authenticatable
+{
+    protected function casts(): array
+    {
+        return [
+            'email_verified_at' => 'datetime',
+            'password' => 'hashed',   // 👈 al asignar password, Laravel la cifra sola
+        ];
+    }
+}
+```
+
+- El *cast* **`hashed`** cifra la contraseña al asignarla. Por eso basta con `User::create($validated)`.
+- `$2y$12$…` es **bcrypt**: el mismo formato que `password_hash()`.
+- **`#[Hidden]`**: la contraseña **no aparece** al convertir el usuario a JSON (lo agradeceremos en la API de la sesión 12).
+- `extends Authenticatable` convierte `User` en un modelo con el que **se puede iniciar sesión**.
+
+> ⚠️ Un usuario creado con un `INSERT` en HeidiSQL tendrá la contraseña **en texto plano** y **nunca podrá entrar**. Créalos con el registro, el *seeder* o la *factory* (contraseña `password`).
+
+**`store()`, versión 2: iniciar sesión.** El usuario ya existe, pero Laravel **todavía no sabe** que eres tú:
+
+```php
+<?php
+
+namespace App\Http\Controllers\Auth;
+
+use App\Http\Controllers\Controller;
+use App\Models\User;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\View\View;
+
+class RegisterController extends Controller
+{
+    public function create(): View
+    {
+        return view('auth.register');
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'email', 'max:255', 'unique:users,email'],
+            'password' => ['required', 'confirmed', 'min:8'],
+        ], [], [
+            'name' => 'nombre',
+            'password' => 'contraseña',
+        ]);
+
+        $user = User::create($validated);
+
+        Auth::login($user);                     // 🔑 guarda su id en la sesión
+        $request->session()->regenerate();      // 🔒 nuevo id de sesión
+
+        return redirect()->route('activities.index')
+            ->with('success', "¡Te damos la bienvenida, {$user->name}!");
+    }
+}
+```
+
+- **`Auth::login($user)`**: el momento 🔑, el equivalente de `$_SESSION['user_id'] = $id`.
+- **`regenerate()`**: cambia el id de la sesión. Si alguien conocía el id anterior (***fijación de sesión***), ya no le sirve.
+- 📏 **Regla: siempre que alguien inicia sesión, se regenera la sesión.**
+
+**¿Cómo sé que estoy dentro?** Un saludo en la navegación, **solo si hay sesión**:
+
+```blade
+@auth
+    <li>Hola, {{ auth()->user()->name }}</li>
+@endauth
+```
+
+- `@auth … @endauth`: solo se pinta si hay sesión iniciada.
+- `auth()->user()`: el **usuario** de la sesión, un objeto `User` normal (`->name`, `->email`, `->organizedActivities`…).
+
+**✅ Punto de control:** me registro → veo «Hola, Ana» → en la tabla `sessions` aparece mi `user_id`.
+
+### 8.4. Paso 2 · Logout y login
+
+**Primero, poder salir** (si no, para probar el login habría que borrar la cookie a mano):
+
+```bash
+php artisan make:controller Auth/SessionController
+```
+
+```php
+public function destroy(Request $request): RedirectResponse
+{
+    Auth::logout();                             // olvida al usuario
+    $request->session()->invalidate();          // vacía la sesión
+    $request->session()->regenerateToken();     // nuevo token CSRF
+
+    return redirect()->route('home');
+}
+```
+
+```php
+use App\Http\Controllers\Auth\SessionController;
+
+Route::post('/logout', [SessionController::class, 'destroy'])->name('logout');
+```
+
+En la navegación, el botón es un **formulario**:
+
+```blade
+@auth
+    <li>
+        <form method="POST" action="{{ route('logout') }}" class="nav-form">
+            @csrf
+            <button type="submit" class="secondary outline">Salir</button>
+        </form>
+    </li>
+@endauth
+```
+
+> ❓ **¿Por qué un formulario y no un enlace?** Un enlace es un **GET**, y un GET nunca debe cambiar nada (sesión 7). Si `/logout` fuera GET, cualquier web podría cerrarte la sesión con un `<img src="http://activate.test/logout">`. Con **POST + `@csrf`**, solo puede hacerlo un formulario **de Actívate**.
+
+**El formulario de login.** Rutas:
+
+```php
+Route::get('/login', [SessionController::class, 'create'])->name('login');
+Route::post('/login', [SessionController::class, 'store']);
+```
+
+Vista `resources/views/auth/login.blade.php`:
+
+```blade
+<x-layout title="Entrar">
+    <h1>Entrar</h1>
+
+    <form method="POST" action="{{ route('login') }}" novalidate>
+        @csrf
+
+        <x-form.input name="email" label="Email" type="email" autocomplete="email" />
+
+        <label for="password">Contraseña</label>
+        <input id="password" name="password" type="password" autocomplete="current-password"
+            @error('password') aria-invalid="true" @enderror>
+        @error('password')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+
+        <button type="submit">Entrar</button>
+    </form>
+
+    <p>¿No tienes cuenta? <a href="{{ route('register') }}">Regístrate</a></p>
+</x-layout>
+```
+
+Ahora que existe la ruta `login`, añade en el registro el enlace inverso: `<p>¿Ya tienes cuenta? <a href="{{ route('login') }}">Entra</a></p>`.
+
+**`SessionController@store`: comprobar y entrar.**
+
+```php
+public function create(): View
+{
+    return view('auth.login');
+}
+
+public function store(Request $request): RedirectResponse
+{
+    // Solo comprobamos que lleguen los datos: nada de unique ni min:8 (eso era para crear la cuenta)
+    $credentials = $request->validate([
+        'email' => ['required', 'email'],
+        'password' => ['required'],
+    ]);
+
+    if (Auth::attempt($credentials)) {
+        $request->session()->regenerate();     // 🔒 ¡la regla!
+
+        return redirect()->route('activities.index')
+            ->with('success', 'Has iniciado sesión.');
+    }
+
+    return back()
+        ->withErrors(['email' => 'El email o la contraseña no son correctos.'])
+        ->onlyInput('email');
+}
+```
+
+¿Qué hace `Auth::attempt($credentials)`?
+
+1. Busca en `users` el usuario con **ese email**.
+2. Compara la contraseña con el *hash* guardado (`Hash::check()`, el equivalente de `password_verify()`).
+3. Si coincide, hace **`Auth::login($user)`** por dentro y devuelve `true`.
+4. Si no, devuelve `false` y **no** inicia sesión.
+
+> 🔍 **Registro** → ya tenemos el usuario → `Auth::login($user)`. **Login** → hay que buscarlo y comprobarlo → `Auth::attempt($credentials)`. Los dos acaban en el mismo 🔑.
+
+- **Un único mensaje de error**, sin decir cuál de los dos falla. Si dijeras «ese email no existe», cualquiera podría averiguar quién tiene cuenta (***enumeración de usuarios***).
+- `withErrors([...])` añade un error a mano, como si lo hubiera generado la validación.
+- `onlyInput('email')`: devuelve al formulario el email, **pero no la contraseña**.
+
+**Enlaces para invitados** en la navegación:
+
+```blade
+@guest
+    <li><a href="{{ route('login') }}">Entrar</a></li>
+    <li><a href="{{ route('register') }}" role="button">Crear cuenta</a></li>
+@endguest
+```
+
+**✅ Punto de control:** salir → entrar con `demo@activate.test` / `password` → con la contraseña mal, error y **se conserva el email**.
+
+### 8.5. Paso 3 · ¿Quién ha iniciado sesión?
+
+| En un controlador | En una vista |
+|---|---|
+| `$request->user()` → `User`, o `null` si no hay sesión | `@auth … @endauth` |
+| `Auth::user()` → lo mismo, con la fachada | `@guest … @endguest` |
+| `Auth::id()` → solo el id | `auth()->user()->name` |
+| `Auth::check()` → `true` / `false` | |
+
+Usaremos `$request->user()`: así se ve en la firma del método que depende de la petición. Devuelve **un modelo `User` normal**, con sus campos y relaciones.
+
+### 8.6. Proteger rutas con los middleware `auth` y `guest`
+
+Todavía hay dos problemas:
+
+1. **Invitados donde no deben:** sin sesión, `/activities/create` se abre.
+2. **Usuarios donde no hace falta:** con sesión, `/login` y `/register` se siguen abriendo.
+
+La solución son dos **middleware**: «porteros» que se ponen **delante de una ruta** y deciden si la petición pasa.
+
+| Middleware | Deja pasar si… | Si no… |
+|---|---|---|
+| **`auth`** | **Hay** sesión | Redirige a la ruta llamada **`login`** |
+| **`guest`** | **No** hay sesión | Redirige a la página de inicio |
+
+Reorganiza las rutas de autenticación en `routes/web.php`:
+
+```php
+// Solo para invitados
+Route::middleware('guest')->group(function () {
+    Route::get('/register', [RegisterController::class, 'create'])->name('register');
+    Route::post('/register', [RegisterController::class, 'store']);
+
+    // El middleware auth redirige a la ruta llamada exactamente "login"
+    Route::get('/login', [SessionController::class, 'create'])->name('login');
+    Route::post('/login', [SessionController::class, 'store']);
+});
+
+// Solo con sesión
+Route::middleware('auth')->group(function () {
+    Route::post('/logout', [SessionController::class, 'destroy'])->name('logout');
+});
+```
+
+Y en el recurso de actividades, **ver es público; crear, editar y borrar exige sesión**:
+
+```php
+Route::resource('activities', ActivityController::class)
+    ->middlewareFor(['create', 'store', 'edit', 'update', 'destroy'], 'auth');
+```
+
+- **`->middleware('auth')`**: para **una** ruta.
+- **`Route::middleware('guest')->group(...)`**: para **varias** rutas a la vez.
+- **`->middlewareFor([...], 'auth')`**: para **algunas** de las 7 acciones de un `Route::resource`.
+
+Compruébalo con `php artisan route:list -v`: la opción `-v` muestra los middleware de cada ruta.
+
+### 8.7. ¡Adiós, usuario demo!
+
+En `ActivityController@store` (y quita el `use App\Models\User;`, que ya no hace falta):
+
+```php
+public function store(StoreActivityRequest $request): RedirectResponse
+{
+    // Organiza quien ha iniciado sesión. Nunca es null: store tiene el middleware auth.
+    $activity = $request->user()->organizedActivities()->create($request->validated());
+
+    return redirect()->route('activities.show', $activity)
+        ->with('success', 'Actividad publicada.');
+}
+```
+
+- Solo cambia **quién** organiza: el usuario de la sesión. `user_id` se sigue rellenando solo, a través de la relación.
+- ¿Y si `$request->user()` es `null`? **No puede serlo**: sin sesión, el middleware `auth` corta el paso antes.
+
+### 8.8. Volver a donde ibas: `intended()`
+
+Sin sesión, pulsas *Nueva actividad* → `auth` te manda al login → entras… y apareces en el **listado**. ¡Tú querías crear una actividad! Cuando `auth` corta el paso, **apunta en la sesión** la URL que querías visitar. `intended()` la recupera:
+
+```php
+if (Auth::attempt($credentials)) {
+    $request->session()->regenerate();
+
+    // A donde iba; si no iba a ningún sitio, al listado
+    return redirect()->intended(route('activities.index'))
+        ->with('success', 'Has iniciado sesión.');
+}
+```
+
+### 8.9. La navegación según el estado
+
+`resources/views/partials/nav.blade.php` completo:
+
+```blade
+<nav>
+    <ul>
+        <li><a href="{{ route('home') }}"><strong>{{ config('app.name') }}</strong></a></li>
+    </ul>
+    <ul>
+        <li>
+            <a href="{{ route('home') }}"
+                @if (request()->routeIs('home')) aria-current="page" @endif>Inicio</a>
+        </li>
+        <li>
+            <a href="{{ route('activities.index') }}"
+                @if (request()->routeIs('activities.index', 'activities.show')) aria-current="page" @endif>Actividades</a>
+        </li>
+        <li>
+            <a href="{{ route('about') }}"
+                @if (request()->routeIs('about')) aria-current="page" @endif>Sobre nosotros</a>
+        </li>
+        <li>
+            <a href="{{ route('contact.create') }}"
+                @if (request()->routeIs('contact.*')) aria-current="page" @endif>Contacto</a>
+        </li>
+        <li>
+            <a href="{{ route('contact-messages.index') }}"
+                @if (request()->routeIs('contact-messages.*')) aria-current="page" @endif>Mensajes</a>
+        </li>
+
+        {{-- Ocultar un enlace no protege nada: la protección de verdad es el middleware de la ruta --}}
+        @auth
+            <li>
+                <a href="{{ route('activities.create') }}"
+                    @if (request()->routeIs('activities.create')) aria-current="page" @endif>Nueva actividad</a>
+            </li>
+            <li>
+                <a href="{{ route('profile.edit') }}"
+                    @if (request()->routeIs('profile.*')) aria-current="page" @endif>👤 {{ auth()->user()->name }}</a>
+            </li>
+            <li>
+                <form method="POST" action="{{ route('logout') }}" class="nav-form">
+                    @csrf
+                    <button type="submit" class="secondary outline">Salir</button>
+                </form>
+            </li>
+        @endauth
+
+        @guest
+            <li><a href="{{ route('login') }}"
+                @if (request()->routeIs('login')) aria-current="page" @endif>Entrar</a></li>
+            <li><a href="{{ route('register') }}" role="button">Crear cuenta</a></li>
+        @endguest
+    </ul>
+</nav>
+```
+
+(El enlace a `profile.edit` es del reto, 8.10. Si aún no lo has hecho, déjalo para después: sin la ruta daría `Route [profile.edit] not defined`.)
+
+Para que el botón *Salir* no descuadre el menú, al final de `public/css/app.css`:
+
+```css
+/* Botón «Salir» dentro de la navegación (sesión 8) */
+.nav-form {
+    margin: 0;
+}
+
+.nav-form button {
+    margin: 0;
+    padding: 0.4rem 0.9rem;
+}
+```
+
+Y en `activities/show.blade.php` e `index.blade.php`, envuelve los botones **Editar / Borrar** en `@auth … @endauth`, para que los invitados no los vean.
+
+> ⚠️ **Hay un agujero.** Entra con tu usuario y escribe a mano `/activities/3/edit`, una actividad **de otra persona**. ¿Puedes editarla? ¿Y borrarla? Estás **autenticado** (sabemos quién eres), pero nadie comprueba si estás **autorizado** (si es tuya). 👉 Sesión 9.
+
+### 8.10. Reto: mi perfil
+
+Una página **«Mi perfil»** (solo con sesión) para cambiar **nombre** y **email**:
+
+1. `GET /profile` → formulario con los datos actuales.
+2. `PUT /profile` → validar, guardar y volver con un mensaje *flash*.
+3. El email sigue siendo **único**… salvo con respecto **al propio usuario**.
+4. Enlace en la navegación con el nombre del usuario.
+
+**⭐ Extra 1 · Recordarme**: casilla en el login para seguir dentro al cerrar el navegador.
+**⭐ Extra 2 · Cambiar la contraseña** en una página aparte, `/profile/password`.
+
+**Un componente un poco más flexible.** Para rellenar los campos con los datos del usuario, `<x-form.input>` (sesión 6) acepta ahora un valor inicial:
+
+```blade
+@props(['name', 'label', 'type' => 'text', 'value' => null])
+
+<label for="{{ $name }}">{{ $label }}</label>
+<input type="{{ $type }}" id="{{ $name }}" name="{{ $name }}" value="{{ old($name, $value) }}"
+    @error($name) aria-invalid="true" @enderror
+    {{ $attributes }}>
+@error($name)
+    <small class="field-error">{{ $message }}</small>
+@enderror
+```
+
+`old($name, $value)` es el mismo truco de la sesión 7: si falló la validación, lo que se escribió; si no, el valor inicial.
+
+**Rutas** (dentro del grupo `auth`):
+
+```php
+use App\Http\Controllers\ProfileController;
+
+Route::middleware('auth')->group(function () {
+    Route::post('/logout', [SessionController::class, 'destroy'])->name('logout');
+
+    Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
+    Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
+    Route::get('/profile/password', [ProfileController::class, 'editPassword'])->name('profile.password.edit');
+    Route::put('/profile/password', [ProfileController::class, 'updatePassword'])->name('profile.password.update');
+});
+```
+
+**Controlador** (`php artisan make:controller ProfileController`):
+
+```php
+<?php
+
+namespace App\Http\Controllers;
+
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+use Illuminate\View\View;
+
+class ProfileController extends Controller
+{
+    public function edit(Request $request): View
+    {
+        return view('profile.edit', ['user' => $request->user()]);
+    }
+
+    public function update(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'email' => [
+                'required', 'string', 'lowercase', 'email', 'max:255',
+                // Único… salvo con respecto al propio usuario
+                Rule::unique('users')->ignore($request->user()),
+            ],
+        ], [], [
+            'name' => 'nombre',
+        ]);
+
+        $request->user()->update($validated);
+
+        return back()->with('success', 'Perfil actualizado.');
+    }
+
+    public function editPassword(): View
+    {
+        return view('profile.password');
+    }
+
+    public function updatePassword(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'current_password' => ['required', 'current_password'],   // coincide con la contraseña actual
+            'password' => ['required', 'confirmed', 'min:8'],
+        ], [], [
+            'current_password' => 'contraseña actual',
+            'password' => 'nueva contraseña',
+        ]);
+
+        $request->user()->update(['password' => $validated['password']]);   // el cast hashed la cifra
+
+        return redirect()->route('profile.edit')
+            ->with('success', 'Contraseña cambiada.');
+    }
+}
+```
+
+- Con `'unique:users,email'` a secas, guardar el perfil **sin cambiar el email** daría error («ya está en uso»… ¡por ti mismo!). `Rule::unique('users')->ignore($request->user())` excluye tu propia fila.
+- La regla **`current_password`** comprueba que el campo coincide con la contraseña del usuario de la sesión.
+
+**Vistas.** `resources/views/profile/edit.blade.php`:
+
+```blade
+<x-layout title="Mi perfil">
+    <h1>Mi perfil</h1>
+
+    <form method="POST" action="{{ route('profile.update') }}" novalidate>
+        @csrf
+        @method('PUT')
+
+        <x-form.input name="name" label="Nombre" :value="$user->name" autocomplete="name" />
+
+        <x-form.input name="email" label="Email" type="email" :value="$user->email" autocomplete="email" />
+
+        <button type="submit">Guardar</button>
+    </form>
+
+    <p><a href="{{ route('profile.password.edit') }}">Cambiar la contraseña</a></p>
+</x-layout>
+```
+
+`resources/views/profile/password.blade.php` sigue el mismo patrón con `current_password`, `password` y `password_confirmation`, todos `type="password"` y **sin `old()`**:
+
+```blade
+<x-layout title="Cambiar la contraseña">
+    <p><a href="{{ route('profile.edit') }}">← Volver a mi perfil</a></p>
+
+    <h1>Cambiar la contraseña</h1>
+
+    <form method="POST" action="{{ route('profile.password.update') }}" novalidate>
+        @csrf
+        @method('PUT')
+
+        <label for="current_password">Contraseña actual</label>
+        <input id="current_password" name="current_password" type="password" autocomplete="current-password"
+            @error('current_password') aria-invalid="true" @enderror>
+        @error('current_password')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+
+        <label for="password">Nueva contraseña</label>
+        <input id="password" name="password" type="password" autocomplete="new-password"
+            @error('password') aria-invalid="true" @enderror>
+        @error('password')
+            <small class="field-error">{{ $message }}</small>
+        @enderror
+
+        <label for="password_confirmation">Repite la nueva contraseña</label>
+        <input id="password_confirmation" name="password_confirmation" type="password" autocomplete="new-password">
+
+        <button type="submit">Cambiar la contraseña</button>
+    </form>
+</x-layout>
+```
+
+**⭐ Recordarme.** En el login, una casilla:
+
+```blade
+<label>
+    <input type="checkbox" name="remember" value="1" @checked(old('remember'))>
+    Recordarme en este equipo
+</label>
+```
+
+Y en `SessionController@store`, el **segundo parámetro** de `attempt()`:
+
+```php
+if (Auth::attempt($credentials, $request->boolean('remember'))) {
+```
+
+> ⚠️ El error típico es meter `remember` **dentro** de `$credentials`: `attempt()` buscaría un usuario con una columna `remember` y siempre fallaría. Tras marcar la casilla, mira la columna `remember_token` de `users` y la cookie `remember_web_…` en F12 → *Application* → *Cookies*.
+
+### 8.11. Tests
+
+Desde ahora, crear o editar actividades exige sesión, así que los tests de las sesiones 6 y 7 **inician sesión** antes de enviar formularios con `actingAs()`:
+
+```php
+protected function setUp(): void
+{
+    parent::setUp();
+
+    $this->user = User::factory()->create();
+    $this->category = Category::factory()->create(['name' => 'Tecnología']);
+
+    // Desde la sesión 8, crear actividades exige haber iniciado sesión
+    $this->actingAs($this->user);
+}
+```
+
+`tests/Feature/AuthenticationTest.php` y `tests/Feature/ProfileTest.php` comprueban el registro, el login, el logout, los middleware y el perfil:
+
+```php
+$this->assertAuthenticatedAs($user);   // hay sesión, y es de este usuario
+$this->assertGuest();                  // no hay sesión
+
+$this->get(route('activities.create'))->assertRedirect(route('login'));   // el middleware auth
+```
+
+```bash
+php artisan test
+```
+
+### ✅ Comprueba la sesión 8
+
+| Sin sesión | Esperado |
+|---|---|
+| Ver el listado y un detalle | ✅ Se ve (sin botones Editar / Borrar) |
+| `/activities/create` | → login → al entrar, **vuelves al formulario** |
+| `/profile` | → login |
+
+| Con sesión | Esperado |
+|---|---|
+| `/login` o `/register` | → inicio |
+| Crear una actividad | Su `user_id` es **el tuyo** (míralo en HeidiSQL) |
+| Cambiar el nombre en *Mi perfil* | El nombre nuevo aparece en el menú |
+| Guardar el perfil sin cambiar el email | **Sin** error |
+| Salir | Tu `user_id` desaparece de la tabla `sessions` |
+
+> 💡 **¿Y los *starter kits*?** En un proyecto real, `laravel new` ofrece *starter kits* oficiales (React, Vue, Svelte o Livewire) que generan todo esto en un minuto, y más: recuperar la contraseña por correo, verificar el email, autenticación en dos pasos… Por debajo usan **Laravel Fortify**. Lo hemos hecho a mano para **entender** cada pieza: cuando uses uno, las reconocerás todas.
+
+Compara: `git diff sesion-07 sesion-08`.
+
+---
+
 ## A. Chuleta de comandos
 
 ```bash
@@ -2916,6 +3656,7 @@ php artisan tinker
 # Información y depuración
 php artisan route:list --except-vendor
 php artisan route:list --name=activities   # solo las rutas cuyo nombre contiene "activities"
+php artisan route:list -v                  # muestra también los middleware de cada ruta
 php artisan optimize:clear              # limpia cachés (config, rutas, vistas)
 
 # Tests
@@ -2954,6 +3695,14 @@ php artisan test
 | `Undefined variable $activity` en `create` | Pasa `'activity' => new Activity` desde `create()`. |
 | `Integrity constraint violation` al borrar una actividad | La clave foránea de `activity_user` es `restrictOnDelete()`. Ver [7.3](#73-las-inscripciones-se-borran-con-la-actividad). |
 | En `ContactMessageController` llega un modelo vacío | La variable debe llamarse `$contactMessage` (parámetro `{contact_message}`). |
+| `Route [login] not defined` | El middleware `auth` redirige a la ruta llamada **`login`**: falta `->name('login')`. |
+| Me registro, pero no sale mi nombre | Falta `Auth::login($user)` en `RegisterController@store`. |
+| «La confirmación no coincide» siempre | El segundo campo debe llamarse exactamente **`password_confirmation`**. |
+| El login siempre falla con un usuario creado en HeidiSQL | Su contraseña está en texto plano. Créalo con el registro, el *seeder* o la *factory*. |
+| `The GET method is not supported for route logout` | El logout es un **formulario POST** con `@csrf`, no un enlace. |
+| `Call to a member function organizedActivities() on null` | La ruta `store` no tiene el middleware `auth`. |
+| Tras entrar, vuelve al login en bucle | `APP_URL` no coincide con la URL que usas (p. ej. `http://activate.test`). |
+| «Recordarme» hace que el login falle siempre | `remember` va como **2.º parámetro** de `Auth::attempt()`, no dentro de `$credentials`. |
 
 ---
 
@@ -2986,6 +3735,12 @@ php artisan test
 - **Controlador de recurso**: controlador con las 7 acciones estándar (`index`, `create`, `store`, `show`, `edit`, `update`, `destroy`).
 - **Form Request**: clase que agrupa la autorización y las reglas de validación de una petición.
 - **Query scope**: trozo de consulta con nombre definido en el modelo (`ContactMessage::unread()`).
+- **Autenticación**: comprobar **quién** es el usuario (registro, login).
+- **Sesión**: datos que el servidor guarda entre peticiones de un mismo navegador, identificado por una cookie.
+- **Hash**: resultado de cifrar una contraseña en un solo sentido (bcrypt); se comprueba, pero no se descifra.
+- **Middleware**: «portero» que se ejecuta antes que el controlador y decide si la petición pasa (`auth`, `guest`).
+- **Fijación de sesión**: ataque que reutiliza un id de sesión conocido; se evita con `session()->regenerate()`.
+- **Enumeración de usuarios**: averiguar quién tiene cuenta a partir de mensajes de error demasiado concretos.
 
 ---
 

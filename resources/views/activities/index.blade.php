@@ -5,7 +5,9 @@
         @foreach ($activities as $activity)
             <x-activity-card :activity="$activity">
                 {{-- ⭐ Enlace Editar en cada tarjeta (va al $slot del componente) --}}
-                <footer><a href="{{ route('activities.edit', $activity) }}">Editar</a></footer>
+                @auth
+                    <footer><a href="{{ route('activities.edit', $activity) }}">Editar</a></footer>
+                @endauth
             </x-activity-card>
         @endforeach
     </div>

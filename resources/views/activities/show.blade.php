@@ -25,6 +25,8 @@
         </ul>
     </article>
 
+    {{-- Solo con sesión (en la sesión 9: solo quien la organiza) --}}
+    @auth
     <div class="actions">
         {{-- Editar es un enlace: solo MUESTRA un formulario (GET) --}}
         <a href="{{ route('activities.edit', $activity) }}" role="button" class="secondary">Editar</a>
@@ -37,6 +39,7 @@
             <button type="submit" class="contrast">Borrar</button>
         </form>
     </div>
+    @endauth
 
     <h2>Asistentes</h2>
 

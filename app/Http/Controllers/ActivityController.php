@@ -6,7 +6,6 @@ use App\Http\Requests\StoreActivityRequest;
 use App\Http\Requests\UpdateActivityRequest;
 use App\Models\Activity;
 use App\Models\Category;
-use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -45,11 +44,9 @@ class ActivityController extends Controller
      */
     public function store(StoreActivityRequest $request): RedirectResponse
     {
-        // ⚠️ Provisional: hasta la sesión 8 (autenticación) organiza el usuario demo
-        $organizer = User::where('email', 'demo@activate.test')->firstOrFail();
-
+        // Organiza quien ha iniciado sesión. Nunca es null: store tiene el middleware auth.
         // validated(), nunca all(): lo que no está en las reglas no llega a la BD
-        $activity = $organizer->organizedActivities()->create($request->validated());
+        $activity = $request->user()->organizedActivities()->create($request->validated());
 
         // Patrón POST/Redirect/GET + mensaje flash
         return redirect()->route('activities.show', $activity)

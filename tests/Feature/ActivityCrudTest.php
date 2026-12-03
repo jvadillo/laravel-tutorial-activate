@@ -22,6 +22,8 @@ class ActivityCrudTest extends TestCase
 
         $this->activity = Activity::factory()->create(['title' => 'Taller de Git']);
         $this->otherCategory = Category::factory()->create(['name' => 'Charla']);
+
+        $this->actingAs($this->activity->organizer);
     }
 
     /**

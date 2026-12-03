@@ -12,7 +12,7 @@ class ActivityFormTest extends TestCase
 {
     use RefreshDatabase;
 
-    private User $demoUser;
+    private User $user;
 
     private Category $category;
 
@@ -20,8 +20,11 @@ class ActivityFormTest extends TestCase
     {
         parent::setUp();
 
-        $this->demoUser = User::factory()->create(['email' => 'demo@activate.test']);
+        $this->user = User::factory()->create();
         $this->category = Category::factory()->create(['name' => 'Tecnología']);
+
+        // Desde la sesión 8, crear actividades exige haber iniciado sesión
+        $this->actingAs($this->user);
     }
 
     /**
@@ -47,7 +50,7 @@ class ActivityFormTest extends TestCase
             ->assertSee('Tecnología');
     }
 
-    public function test_valid_activity_is_stored_for_the_demo_user_and_redirects_with_flash(): void
+    public function test_valid_activity_is_stored_for_the_authenticated_user_and_redirects_with_flash(): void
     {
         $response = $this->post(route('activities.store'), $this->validPayload());
 
@@ -55,7 +58,7 @@ class ActivityFormTest extends TestCase
         $response->assertRedirect(route('activities.show', $activity))
             ->assertSessionHas('success');
 
-        $this->assertSame($this->demoUser->id, $activity->user_id);
+        $this->assertSame($this->user->id, $activity->user_id);
 
         $this->get(route('activities.show', $activity))->assertSee('Actividad publicada.');
     }
@@ -103,7 +106,7 @@ class ActivityFormTest extends TestCase
             'user_id' => $otherUser->id,
         ]));
 
-        $this->assertSame($this->demoUser->id, Activity::sole()->user_id);
+        $this->assertSame($this->user->id, Activity::sole()->user_id);
     }
 
     public function test_old_input_is_kept_after_a_failed_validation(): void
